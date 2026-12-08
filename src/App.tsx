@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Save, Check, MoreVertical, Cpu, RefreshCw } from 'lucide-react';
-import { CPUInfoState, calcFrequency } from './models/cpuInfo';
+import {
+  CPUInfoState,
+  calcCurrentPercent,
+  calcFrequency,
+  formatGpuMHz,
+} from './models/cpuInfo';
 import {
   getCPUInfo,
   scanCPUCores,
@@ -12,6 +17,7 @@ export function App() {
   const [cpuInfo, setCpuInfo] = useState<CPUInfoState | null>(null);
   const [minPercentage, setMinPercentage] = useState(0);
   const [maxPercentage, setMaxPercentage] = useState(1);
+  const [gpuPercentage, setGpuPercentage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
@@ -22,6 +28,7 @@ export function App() {
 
   const minPctRef = useRef(0);
   const maxPctRef = useRef(1);
+  const gpuPctRef = useRef(1);
   const applyingRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -42,11 +49,20 @@ export function App() {
     };
   }, []);
 
-  const syncSliders = (minPct: number, maxPct: number) => {
-    minPctRef.current = minPct;
-    maxPctRef.current = maxPct;
-    setMinPercentage(minPct);
-    setMaxPercentage(maxPct);
+  const syncSliders = (info: CPUInfoState) => {
+    minPctRef.current = info.minPercentage;
+    maxPctRef.current = info.maxPercentage;
+    setMinPercentage(info.minPercentage);
+    setMaxPercentage(info.maxPercentage);
+    if (info.gpu?.supported) {
+      const gPct = calcCurrentPercent(
+        info.gpu.minFrequency,
+        info.gpu.maxFrequency,
+        info.gpu.currFrequency
+      );
+      gpuPctRef.current = gPct;
+      setGpuPercentage(gPct);
+    }
   };
 
   const triggerSavedFlash = () => {
@@ -59,7 +75,7 @@ export function App() {
     setLoading(true);
     const info = await getCPUInfo();
     setCpuInfo(info);
-    syncSliders(info.minPercentage, info.maxPercentage);
+    syncSliders(info);
     setLoading(false);
   };
 
@@ -74,7 +90,7 @@ export function App() {
     try {
       const info = await scanCPUCores();
       setCpuInfo(info);
-      syncSliders(info.minPercentage, info.maxPercentage);
+      syncSliders(info);
     } finally {
       setScanning(false);
     }
@@ -82,6 +98,9 @@ export function App() {
 
   const selectedMinFreq = cpuInfo ? calcFrequency(cpuInfo, minPercentage) : null;
   const selectedMaxFreq = cpuInfo ? calcFrequency(cpuInfo, maxPercentage) : null;
+  const selectedGpuFreq = cpuInfo?.gpu?.supported
+    ? calcFrequency(cpuInfo.gpu, gpuPercentage, 10000)
+    : null;
 
   // Coupled sliders: pushing Min above Max drags Max up; pulling Max below Min drags Min down
   const handleChangeMinSlider = (nextPct: number) => {
@@ -106,6 +125,13 @@ export function App() {
     }
   };
 
+  const handleChangeGpuSlider = (nextPct: number) => {
+    if (!Number.isFinite(nextPct)) return;
+    const clamped = Math.min(1, Math.max(0, nextPct));
+    gpuPctRef.current = clamped;
+    setGpuPercentage(clamped);
+  };
+
   const handleUpdateSpeed = async () => {
     if (applyingRef.current || !cpuInfo) {
       return;
@@ -115,10 +141,13 @@ export function App() {
     if (targetMin == null || targetMax == null) {
       return;
     }
+    const targetGpu = cpuInfo.gpu?.supported
+      ? calcFrequency(cpuInfo.gpu, gpuPctRef.current, 10000)
+      : null;
     applyingRef.current = true;
     setApplying(true);
     try {
-      const res = await setCPUSpeed(cpuInfo, targetMin, targetMax);
+      const res = await setCPUSpeed(cpuInfo, targetMin, targetMax, targetGpu);
       setCpuInfo(res.state);
       if (res.success) {
         triggerSavedFlash();
@@ -172,7 +201,7 @@ export function App() {
             Loading CPU info...
           </div>
         ) : (
-          <div className="w-full space-y-5">
+          <div className="w-full space-y-4">
             <SliderRow
               key="slider-max"
               label="Max"
@@ -196,6 +225,21 @@ export function App() {
               disabled={isUnavailable}
               onChange={handleChangeMinSlider}
             />
+
+            {cpuInfo?.gpu?.supported && (
+              <SliderRow
+                key="slider-gpu"
+                label="GPU"
+                percentage={gpuPercentage}
+                frequency={selectedGpuFreq}
+                minFreq={cpuInfo.gpu.minFrequency}
+                maxFreq={cpuInfo.gpu.maxFrequency}
+                availableFrequencies={cpuInfo.gpu.availableFrequencies}
+                disabled={isUnavailable}
+                formatValue={formatGpuMHz}
+                onChange={handleChangeGpuSlider}
+              />
+            )}
 
             <div className="pt-2 text-center space-y-0.5 text-[15px] leading-snug text-neutral-200 tabular-nums">
               {cpuInfo && cpuInfo.clusterLines.length > 0 ? (
@@ -318,6 +362,21 @@ export function App() {
                     {cpuInfo?.clusterLines?.map((line, i) => (
                       <div key={i}>{line}</div>
                     ))}
+                  </div>
+                )}
+
+                {cpuInfo?.gpu?.supported && (
+                  <div className="rounded bg-[#1f1f1f] border border-[#29b6f6]/40 px-3 py-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between font-medium text-neutral-100">
+                      <span>GPU</span>
+                      <span className="text-[#29b6f6]">{cpuInfo.gpu.name || 'GPU'}</span>
+                    </div>
+                    <div className="text-neutral-400 tabular-nums">
+                      Dải: {formatGpuMHz(cpuInfo.gpu.minFrequency)} - {formatGpuMHz(cpuInfo.gpu.maxFrequency)}
+                    </div>
+                    <div className="text-neutral-300 tabular-nums">
+                      Hiện tại: {formatGpuMHz(cpuInfo.gpu.currFrequency)}
+                    </div>
                   </div>
                 )}
               </div>

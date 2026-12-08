@@ -1,9 +1,9 @@
-import { CPUInfoState, PolicyDetail, calcCurrentPercent, formatGHzCluster } from '../models/cpuInfo';
+import { CPUInfoState, GpuInfoState, PolicyDetail, calcCurrentPercent, formatGHzCluster } from '../models/cpuInfo';
 
 const FIRST_LAUNCH_KEY = 'cpuspeed:firstlaunch';
 const WHATS_NEW_KEY = 'cpuspeed:1.0.9';
 const THEME_KEY = 'cpuspeed:theme';
-const CPU_STATE_KEY = 'cpuspeed:simulated_state_v2';
+const CPU_STATE_KEY = 'cpuspeed:simulated_state_v3';
 
 export interface DeviceProfile {
   id: string;
@@ -13,6 +13,7 @@ export interface DeviceProfile {
   defaultCurrMin: number | null;
   defaultCurrMax: number | null;
   clusters: Array<{ count: number; freqKHz: number }>;
+  gpu: GpuInfoState;
 }
 
 export const DEVICE_PROFILES: DeviceProfile[] = [
@@ -28,6 +29,14 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
       { count: 4, freqKHz: 2800000 },
       { count: 1, freqKHz: 3190000 },
     ],
+    gpu: {
+      supported: true,
+      name: 'Adreno (kgsl-3d0)',
+      minFrequency: 220000,
+      maxFrequency: 680000,
+      currFrequency: 680000,
+      availableFrequencies: [220000, 315000, 415000, 525000, 591000, 680000],
+    },
   },
   {
     id: 'sd865',
@@ -41,6 +50,14 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
       { count: 3, freqKHz: 2420000 },
       { count: 1, freqKHz: 2840000 },
     ],
+    gpu: {
+      supported: true,
+      name: 'Adreno (kgsl-3d0)',
+      minFrequency: 305000,
+      maxFrequency: 587000,
+      currFrequency: 587000,
+      availableFrequencies: [305000, 400000, 490000, 587000],
+    },
   },
   {
     id: 'helio_g90t',
@@ -53,6 +70,14 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
       { count: 6, freqKHz: 2000000 },
       { count: 2, freqKHz: 2050000 },
     ],
+    gpu: {
+      supported: true,
+      name: 'MediaTek GPU',
+      minFrequency: 300000,
+      maxFrequency: 800000,
+      currFrequency: 800000,
+      availableFrequencies: [300000, 450000, 620000, 800000],
+    },
   },
   {
     id: 'unknown',
@@ -62,6 +87,14 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     defaultCurrMin: null,
     defaultCurrMax: null,
     clusters: [],
+    gpu: {
+      supported: false,
+      name: '',
+      minFrequency: null,
+      maxFrequency: null,
+      currFrequency: null,
+      availableFrequencies: [],
+    },
   },
 ];
 
@@ -115,6 +148,7 @@ interface AndroidCPUBridge {
   getCPUInfo: () => string;
   scanCPUCores?: () => string;
   setSpeed: (minFreq: number, maxFreq: number) => string;
+  setSpeedWithGpu?: (minFreq: number, maxFreq: number, gpuFreq: number) => string;
   shareApp?: (text: string) => void;
 }
 
@@ -153,6 +187,7 @@ function parseNativePayload(raw: string, fallbackCores: number): CPUInfoState {
     clusterLines?: string[];
     availableFrequencies?: number[];
     policies?: PolicyDetail[];
+    gpu?: GpuInfoState;
   };
   return {
     minFrequency: parsed.minFrequency,
@@ -176,6 +211,7 @@ function parseNativePayload(raw: string, fallbackCores: number): CPUInfoState {
       ? parsed.availableFrequencies
       : undefined,
     policies: Array.isArray(parsed.policies) ? parsed.policies : undefined,
+    gpu: parsed.gpu,
   };
 }
 
@@ -276,6 +312,7 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
       profile.defaultCurrMin,
       profile.defaultCurrMax
     ),
+    gpu: profile.gpu,
   };
 
   try {
@@ -290,7 +327,8 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
 export async function setCPUSpeed(
   current: CPUInfoState,
   newMinFreq: number,
-  newMaxFreq: number
+  newMaxFreq: number,
+  newGpuFreq?: number | null
 ): Promise<{ success: boolean; state: CPUInfoState; message: string }> {
   if (current.minFrequency == null || current.maxFrequency == null) {
     return {
@@ -309,13 +347,31 @@ export async function setCPUSpeed(
     Math.max(newMaxFreq, clampedMin)
   );
 
+  let clampedGpu: number | null = null;
+  if (
+    newGpuFreq != null &&
+    current.gpu?.supported &&
+    current.gpu.minFrequency != null &&
+    current.gpu.maxFrequency != null
+  ) {
+    clampedGpu = Math.min(
+      current.gpu.maxFrequency,
+      Math.max(current.gpu.minFrequency, newGpuFreq)
+    );
+  }
+
   if (isAndroidNative()) {
     try {
-      const raw = window.AndroidCPU!.setSpeed(clampedMin, clampedMax);
+      const bridge = window.AndroidCPU!;
+      const raw =
+        bridge.setSpeedWithGpu != null
+          ? bridge.setSpeedWithGpu(clampedMin, clampedMax, clampedGpu ?? -1)
+          : bridge.setSpeed(clampedMin, clampedMax);
       const res = JSON.parse(raw) as {
         success: boolean;
         message?: string;
         clusterLines?: string[];
+        gpuFreq?: number;
       };
       if (!res.success) {
         return {
@@ -328,6 +384,16 @@ export async function setCPUSpeed(
         Array.isArray(res.clusterLines) && res.clusterLines.length > 0
           ? res.clusterLines
           : current.clusterLines;
+      const updatedGpu =
+        current.gpu?.supported
+          ? {
+              ...current.gpu,
+              currFrequency:
+                typeof res.gpuFreq === 'number'
+                  ? res.gpuFreq
+                  : clampedGpu ?? current.gpu.currFrequency,
+            }
+          : current.gpu;
       const nextNativeState: CPUInfoState = {
         ...current,
         currMinFrequency: clampedMin,
@@ -343,6 +409,7 @@ export async function setCPUSpeed(
           clampedMax
         ),
         clusterLines: updatedClusters,
+        gpu: updatedGpu,
       };
       return {
         success: true,
@@ -361,6 +428,14 @@ export async function setCPUSpeed(
   const profile =
     DEVICE_PROFILES.find((p) => p.id === current.deviceProfile) ?? DEVICE_PROFILES[0];
 
+  const nextGpu =
+    current.gpu?.supported
+      ? {
+          ...current.gpu,
+          currFrequency: clampedGpu ?? current.gpu.currFrequency,
+        }
+      : current.gpu;
+
   const nextState: CPUInfoState = {
     ...current,
     currMinFrequency: clampedMin,
@@ -376,6 +451,7 @@ export async function setCPUSpeed(
       clampedMax
     ),
     clusterLines: buildSimulatedClusterLines(profile, clampedMin, clampedMax),
+    gpu: nextGpu,
   };
 
   try {

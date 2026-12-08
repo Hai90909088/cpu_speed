@@ -178,9 +178,53 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static class GpuInfo {
+        String type;
+        String name;
+        String path;
+        String devfreqPath;
+        boolean rawUnitIsMHz = false;
+        Integer minFreqKHz;
+        Integer maxFreqKHz;
+        Integer currFreqKHz;
+        final List<Integer> availableFreqsKHz = new ArrayList<>();
+        final Map<Integer, Integer> oppIndexByFreqKHz = new LinkedHashMap<>();
+
+        void addAvailableFreqKHz(int f) {
+            if (f > 0 && !availableFreqsKHz.contains(f)) {
+                availableFreqsKHz.add(f);
+                Collections.sort(availableFreqsKHz);
+            }
+        }
+
+        int clampAndSnap(int targetKHz) {
+            if (maxFreqKHz != null && targetKHz >= maxFreqKHz) {
+                return maxFreqKHz;
+            }
+            if (minFreqKHz != null && targetKHz <= minFreqKHz) {
+                return minFreqKHz;
+            }
+            if (availableFreqsKHz.isEmpty()) {
+                return targetKHz;
+            }
+            int best = availableFreqsKHz.get(0);
+            int bestDist = Math.abs(targetKHz - best);
+            for (int i = 1; i < availableFreqsKHz.size(); i++) {
+                int f = availableFreqsKHz.get(i);
+                int d = Math.abs(targetKHz - f);
+                if (d < bestDist) {
+                    bestDist = d;
+                    best = f;
+                }
+            }
+            return best;
+        }
+    }
+
     public class CPUBridge {
 
         private final Map<String, PolicyInfo> cachedPolicies = new ConcurrentHashMap<>();
+        private volatile GpuInfo cachedGpu = null;
         private final Object suLock = new Object();
         private Process suProcess;
         private BufferedWriter suWriter;
@@ -578,6 +622,10 @@ public class MainActivity extends Activity {
                     clusterArray.put(entry.getValue() + " x " + ghz + " GHz");
                 }
                 obj.put("clusterLines", clusterArray);
+
+                GpuInfo gpu = detectGpuInfo();
+                cachedGpu = gpu;
+                obj.put("gpu", buildGpuJson(gpu));
             } catch (Exception e) {
                 try {
                     obj.put("minFrequency", JSONObject.NULL);
@@ -587,10 +635,328 @@ public class MainActivity extends Activity {
                     obj.put("cores", cores);
                     obj.put("availableFrequencies", new JSONArray());
                     obj.put("clusterLines", new JSONArray());
+                    obj.put("gpu", buildGpuJson(null));
                 } catch (Exception ignored) {
                 }
             }
             return obj.toString();
+        }
+
+        private Integer normalizeToKHz(long raw) {
+            if (raw <= 0) return null;
+            if (raw >= 10_000_000L) {
+                return (int) (raw / 1000L);
+            }
+            if (raw >= 10_000L) {
+                return (int) raw;
+            }
+            return (int) (raw * 1000L);
+        }
+
+        private Long parseLongSafe(String s) {
+            try {
+                String trimmed = s.trim();
+                if (trimmed.isEmpty()) return null;
+                return Long.parseLong(trimmed);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+
+        private Integer readNormalizedFreqDirect(String path) {
+            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                String line = br.readLine();
+                if (line != null) {
+                    Long raw = parseLongSafe(line);
+                    if (raw != null) return normalizeToKHz(raw);
+                }
+            } catch (Exception ignored) {
+            }
+            return null;
+        }
+
+        private void readNormalizedFreqListDirect(String path, TreeSet<Integer> out) {
+            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    for (String tok : line.trim().split("\\s+")) {
+                        Long raw = parseLongSafe(tok);
+                        if (raw != null) {
+                            Integer khz = normalizeToKHz(raw);
+                            if (khz != null && khz > 0) out.add(khz);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        private boolean isGpuDevfreqName(String name) {
+            String lower = name.toLowerCase(Locale.US);
+            return lower.contains("gpu")
+                    || lower.contains("kgsl")
+                    || lower.contains("mali")
+                    || lower.contains("adreno")
+                    || lower.contains("xclipse")
+                    || lower.contains("immortalis")
+                    || lower.contains("pvr")
+                    || lower.contains("sgx")
+                    || lower.contains("rgx");
+        }
+
+        private void parseMtkOppLines(String text, GpuInfo gpu) {
+            if (text == null || text.isEmpty()) return;
+            for (String rawLine : text.split("\n")) {
+                String line = rawLine.trim();
+                if (line.isEmpty()) continue;
+                int oppIdx = -1;
+                int lb = line.indexOf('[');
+                int rb = line.indexOf(']');
+                if (lb >= 0 && rb > lb) {
+                    Integer parsedIdx = parseIntSafe(line.substring(lb + 1, rb));
+                    if (parsedIdx != null) oppIdx = parsedIdx;
+                }
+                int freqPos = line.indexOf("freq");
+                if (freqPos >= 0) {
+                    String rest = line.substring(freqPos + 4);
+                    StringBuilder digits = new StringBuilder();
+                    boolean started = false;
+                    for (int i = 0; i < rest.length(); i++) {
+                        char c = rest.charAt(i);
+                        if (Character.isDigit(c)) {
+                            digits.append(c);
+                            started = true;
+                        } else if (started) {
+                            break;
+                        }
+                    }
+                    if (digits.length() > 0) {
+                        Long raw = parseLongSafe(digits.toString());
+                        Integer khz = raw != null ? normalizeToKHz(raw) : null;
+                        if (khz != null && khz > 0) {
+                            gpu.addAvailableFreqKHz(khz);
+                            if (oppIdx >= 0 && !gpu.oppIndexByFreqKHz.containsKey(khz)) {
+                                gpu.oppIndexByFreqKHz.put(khz, oppIdx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        private GpuInfo detectGpuInfo() {
+            // 1. Direct check: Qualcomm Adreno (/sys/class/kgsl/kgsl-3d0)
+            File kgslDir = new File("/sys/class/kgsl/kgsl-3d0");
+            if (kgslDir.exists() && kgslDir.isDirectory()) {
+                GpuInfo gpu = new GpuInfo();
+                gpu.type = "kgsl";
+                gpu.name = "Adreno (kgsl-3d0)";
+                gpu.path = "/sys/class/kgsl/kgsl-3d0/";
+                File dfDir = new File(kgslDir, "devfreq");
+                if (dfDir.exists() && dfDir.isDirectory()) {
+                    gpu.devfreqPath = dfDir.getAbsolutePath() + "/";
+                }
+                TreeSet<Integer> avail = new TreeSet<>();
+                readNormalizedFreqListDirect(gpu.path + "gpu_available_frequencies", avail);
+                if (gpu.devfreqPath != null) {
+                    readNormalizedFreqListDirect(gpu.devfreqPath + "available_frequencies", avail);
+                }
+                for (Integer f : avail) gpu.addAvailableFreqKHz(f);
+
+                Integer maxF = gpu.devfreqPath != null ? readNormalizedFreqDirect(gpu.devfreqPath + "max_freq") : null;
+                Integer hwMax = readNormalizedFreqDirect(gpu.path + "max_gpuclk");
+                if (hwMax == null) hwMax = readNormalizedFreqDirect(gpu.path + "max_clock_mhz");
+                Integer minF = gpu.devfreqPath != null ? readNormalizedFreqDirect(gpu.devfreqPath + "min_freq") : null;
+                if (minF == null) minF = readNormalizedFreqDirect(gpu.path + "min_clock_mhz");
+
+                if (!gpu.availableFreqsKHz.isEmpty()) {
+                    int first = gpu.availableFreqsKHz.get(0);
+                    int last = gpu.availableFreqsKHz.get(gpu.availableFreqsKHz.size() - 1);
+                    gpu.minFreqKHz = (minF != null) ? Math.min(minF, first) : first;
+                    gpu.maxFreqKHz = (hwMax != null) ? Math.max(hwMax, last) : last;
+                    gpu.currFreqKHz = (maxF != null) ? maxF : gpu.maxFreqKHz;
+                    return gpu;
+                }
+            }
+
+            // 2. Direct check: Devfreq GPU nodes (Mali / Immortalis / Xclipse / PowerVR / Adreno devfreq)
+            File devfreqRoot = new File("/sys/class/devfreq");
+            File[] dfList = devfreqRoot.listFiles();
+            if (dfList != null) {
+                for (File df : dfList) {
+                    if (!df.isDirectory() || !isGpuDevfreqName(df.getName())) continue;
+                    String p = df.getAbsolutePath() + "/";
+                    TreeSet<Integer> avail = new TreeSet<>();
+                    readNormalizedFreqListDirect(p + "available_frequencies", avail);
+                    if (!avail.isEmpty()) {
+                        GpuInfo gpu = new GpuInfo();
+                        gpu.type = "devfreq";
+                        gpu.name = df.getName();
+                        gpu.path = p;
+                        for (Integer f : avail) gpu.addAvailableFreqKHz(f);
+                        gpu.minFreqKHz = gpu.availableFreqsKHz.get(0);
+                        gpu.maxFreqKHz = gpu.availableFreqsKHz.get(gpu.availableFreqsKHz.size() - 1);
+                        Integer curMax = readNormalizedFreqDirect(p + "max_freq");
+                        gpu.currFreqKHz = curMax != null ? Math.min(gpu.maxFreqKHz, Math.max(gpu.minFreqKHz, curMax)) : gpu.maxFreqKHz;
+                        return gpu;
+                    }
+                }
+            }
+
+            // 3. Direct check: Samsung Exynos (/sys/kernel/gpu)
+            File exynosGpu = new File("/sys/kernel/gpu");
+            if (exynosGpu.exists() && exynosGpu.isDirectory()) {
+                TreeSet<Integer> avail = new TreeSet<>();
+                readNormalizedFreqListDirect("/sys/kernel/gpu/gpu_available_frequencies", avail);
+                if (!avail.isEmpty()) {
+                    GpuInfo gpu = new GpuInfo();
+                    gpu.type = "exynos_gpu";
+                    gpu.name = "Exynos GPU";
+                    gpu.path = "/sys/kernel/gpu/";
+                    for (Integer f : avail) gpu.addAvailableFreqKHz(f);
+                    gpu.minFreqKHz = gpu.availableFreqsKHz.get(0);
+                    gpu.maxFreqKHz = gpu.availableFreqsKHz.get(gpu.availableFreqsKHz.size() - 1);
+                    try (BufferedReader br = new BufferedReader(new FileReader("/sys/kernel/gpu/gpu_max_clock"))) {
+                        String line = br.readLine();
+                        if (line != null) {
+                            Long raw = parseLongSafe(line);
+                            if (raw != null) {
+                                gpu.rawUnitIsMHz = raw < 10_000L;
+                                Integer khz = normalizeToKHz(raw);
+                                if (khz != null) gpu.currFreqKHz = khz;
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    if (gpu.currFreqKHz == null) gpu.currFreqKHz = gpu.maxFreqKHz;
+                    return gpu;
+                }
+            }
+
+            // 4. Root fallback probe across kgsl, devfreq, Exynos, and MediaTek gpufreq/gpufreqv2
+            String dump = runSuAndRead(
+                    "if [ -d /sys/class/kgsl/kgsl-3d0 ]; then " +
+                    "  echo \"TYPE:kgsl\"; echo \"PATH:/sys/class/kgsl/kgsl-3d0/\"; " +
+                    "  [ -d /sys/class/kgsl/kgsl-3d0/devfreq ] && echo \"DF:/sys/class/kgsl/kgsl-3d0/devfreq/\"; " +
+                    "  echo \"AVAIL:$(cat /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies 2>/dev/null) $(cat /sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies 2>/dev/null)\"; " +
+                    "  echo \"MAX:$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)\"; " +
+                    "  echo \"CUR:$(cat /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null)\"; " +
+                    "elif [ -e /proc/gpufreqv2/gpu_working_opp_table ]; then " +
+                    "  echo \"TYPE:mtk_gpufreqv2\"; echo \"PATH:/proc/gpufreqv2/\"; " +
+                    "  echo \"OPP_START\"; cat /proc/gpufreqv2/gpu_working_opp_table 2>/dev/null; echo \"OPP_END\"; " +
+                    "  echo \"CUR:$(cat /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null)\"; " +
+                    "elif [ -e /proc/gpufreq/gpufreq_opp_dump ]; then " +
+                    "  echo \"TYPE:mtk_gpufreq\"; echo \"PATH:/proc/gpufreq/\"; " +
+                    "  echo \"OPP_START\"; cat /proc/gpufreq/gpufreq_opp_dump 2>/dev/null; echo \"OPP_END\"; " +
+                    "  echo \"CUR:$(cat /proc/gpufreq/gpufreq_opp_freq 2>/dev/null)\"; " +
+                    "elif [ -d /sys/kernel/gpu ]; then " +
+                    "  echo \"TYPE:exynos_gpu\"; echo \"PATH:/sys/kernel/gpu/\"; " +
+                    "  echo \"AVAIL:$(cat /sys/kernel/gpu/gpu_available_frequencies 2>/dev/null)\"; " +
+                    "  echo \"CUR:$(cat /sys/kernel/gpu/gpu_max_clock 2>/dev/null)\"; " +
+                    "else " +
+                    "  for d in /sys/class/devfreq/*; do " +
+                    "    [ -d \"$d\" ] || continue; " +
+                    "    n=$(basename \"$d\" | tr 'A-Z' 'a-z'); " +
+                    "    case \"$n\" in *gpu*|*kgsl*|*mali*|*adreno*|*xclipse*|*immortalis*|*pvr*|*sgx*) " +
+                    "      av=$(cat \"$d/available_frequencies\" 2>/dev/null); " +
+                    "      [ -n \"$av\" ] && { echo \"TYPE:devfreq\"; echo \"NAME:$(basename \"$d\")\"; echo \"PATH:$d/\"; echo \"AVAIL:$av\"; echo \"CUR:$(cat \"$d/max_freq\" 2>/dev/null)\"; break; } ;; " +
+                    "    esac; " +
+                    "  done; " +
+                    "fi"
+            );
+
+            if (dump == null || dump.trim().isEmpty()) {
+                return null;
+            }
+
+            GpuInfo gpu = new GpuInfo();
+            StringBuilder oppBuf = new StringBuilder();
+            boolean inOpp = false;
+            Long rawCur = null;
+
+            for (String rawLine : dump.split("\n")) {
+                String line = rawLine.trim();
+                if (line.equals("OPP_START")) {
+                    inOpp = true;
+                } else if (line.equals("OPP_END")) {
+                    inOpp = false;
+                } else if (inOpp) {
+                    oppBuf.append(line).append('\n');
+                } else if (line.startsWith("TYPE:")) {
+                    gpu.type = line.substring(5).trim();
+                } else if (line.startsWith("NAME:")) {
+                    gpu.name = line.substring(5).trim();
+                } else if (line.startsWith("PATH:")) {
+                    gpu.path = line.substring(5).trim();
+                } else if (line.startsWith("DF:")) {
+                    gpu.devfreqPath = line.substring(3).trim();
+                } else if (line.startsWith("AVAIL:")) {
+                    for (String tok : line.substring(6).trim().split("\\s+")) {
+                        Long raw = parseLongSafe(tok);
+                        Integer khz = raw != null ? normalizeToKHz(raw) : null;
+                        if (khz != null && khz > 0) gpu.addAvailableFreqKHz(khz);
+                    }
+                } else if (line.startsWith("MAX:")) {
+                    Long raw = parseLongSafe(line.substring(4));
+                    Integer khz = raw != null ? normalizeToKHz(raw) : null;
+                    if (khz != null && khz > 0) gpu.addAvailableFreqKHz(khz);
+                } else if (line.startsWith("CUR:")) {
+                    rawCur = parseLongSafe(line.substring(4));
+                }
+            }
+
+            if (gpu.type == null) return null;
+            if (gpu.type.startsWith("mtk_")) {
+                parseMtkOppLines(oppBuf.toString(), gpu);
+                gpu.name = "MediaTek GPU";
+            } else if ("kgsl".equals(gpu.type)) {
+                gpu.name = "Adreno (kgsl-3d0)";
+            } else if ("exynos_gpu".equals(gpu.type)) {
+                gpu.name = "Exynos GPU";
+                if (rawCur != null && rawCur > 0 && rawCur < 10_000L) gpu.rawUnitIsMHz = true;
+            } else if (gpu.name == null) {
+                gpu.name = "GPU";
+            }
+
+            if (gpu.availableFreqsKHz.isEmpty()) return null;
+            gpu.minFreqKHz = gpu.availableFreqsKHz.get(0);
+            gpu.maxFreqKHz = gpu.availableFreqsKHz.get(gpu.availableFreqsKHz.size() - 1);
+            if (rawCur != null && rawCur > 0) {
+                Integer curKhz = normalizeToKHz(rawCur);
+                gpu.currFreqKHz = curKhz != null
+                        ? Math.min(gpu.maxFreqKHz, Math.max(gpu.minFreqKHz, curKhz))
+                        : gpu.maxFreqKHz;
+            } else {
+                gpu.currFreqKHz = gpu.maxFreqKHz;
+            }
+            return gpu;
+        }
+
+        private JSONObject buildGpuJson(GpuInfo gpu) {
+            JSONObject gpuObj = new JSONObject();
+            try {
+                if (gpu == null || gpu.minFreqKHz == null || gpu.maxFreqKHz == null) {
+                    gpuObj.put("supported", false);
+                    gpuObj.put("name", "");
+                    gpuObj.put("minFrequency", JSONObject.NULL);
+                    gpuObj.put("maxFrequency", JSONObject.NULL);
+                    gpuObj.put("currFrequency", JSONObject.NULL);
+                    gpuObj.put("availableFrequencies", new JSONArray());
+                    return gpuObj;
+                }
+                gpuObj.put("supported", true);
+                gpuObj.put("name", gpu.name != null ? gpu.name : "GPU");
+                gpuObj.put("minFrequency", gpu.minFreqKHz);
+                gpuObj.put("maxFrequency", gpu.maxFreqKHz);
+                gpuObj.put("currFrequency", gpu.currFreqKHz != null ? gpu.currFreqKHz : gpu.maxFreqKHz);
+                JSONArray arr = new JSONArray();
+                for (Integer f : gpu.availableFreqsKHz) {
+                    arr.put(f);
+                }
+                gpuObj.put("availableFrequencies", arr);
+            } catch (Exception ignored) {
+            }
+            return gpuObj;
         }
 
         @JavascriptInterface
@@ -686,9 +1052,14 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String setSpeed(int minFreq, int maxFreq) {
+            return setSpeedWithGpu(minFreq, maxFreq, -1);
+        }
+
+        @JavascriptInterface
+        public String setSpeedWithGpu(int minFreq, int maxFreq, int gpuFreq) {
             JSONObject result = new JSONObject();
             try {
-                if (cachedPolicies.isEmpty()) {
+                if (cachedPolicies.isEmpty() || (gpuFreq > 0 && cachedGpu == null)) {
                     getCPUInfo();
                 }
 
@@ -771,6 +1142,59 @@ public class MainActivity extends Activity {
                 script.append("fi\n");
 
                 script.append("apply_all\n");
+
+                // Apply GPU clock ceiling if GPU is supported and gpuFreq > 0
+                Integer appliedTargetGpuKHz = null;
+                GpuInfo gpu = cachedGpu;
+                if (gpuFreq > 0 && gpu != null && gpu.minFreqKHz != null && gpu.maxFreqKHz != null) {
+                    int targetGpuKHz = gpu.clampAndSnap(gpuFreq);
+                    appliedTargetGpuKHz = targetGpuKHz;
+                    long targetGpuHz = targetGpuKHz * 1000L;
+                    int targetGpuMHz = Math.round(targetGpuKHz / 1000.0f);
+
+                    if ("kgsl".equals(gpu.type)) {
+                        String df = gpu.devfreqPath;
+                        if (df != null) {
+                            script.append("chmod 644 ").append(df).append("max_freq ").append(df).append("min_freq 2>/dev/null\n");
+                            script.append("gmin=$(cat ").append(df).append("min_freq 2>/dev/null)\n");
+                            script.append("if [ -n \"$gmin\" ] && [ \"$gmin\" -gt ").append(targetGpuHz).append(" ]; then echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null; fi\n");
+                            script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("max_freq 2>/dev/null\n");
+                        }
+                        script.append("chmod 644 ").append(gpu.path).append("max_clock_mhz ").append(gpu.path).append("min_clock_mhz ").append(gpu.path).append("min_pwrlevel ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
+                        script.append("if [ -e ").append(gpu.path).append("max_clock_mhz ]; then\n");
+                        script.append("  cm=$(cat ").append(gpu.path).append("min_clock_mhz 2>/dev/null)\n");
+                        script.append("  if [ -n \"$cm\" ] && [ \"$cm\" -gt ").append(targetGpuMHz).append(" ]; then echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null; fi\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
+                        script.append("fi\n");
+                        int idxAsc = gpu.availableFreqsKHz.indexOf(targetGpuKHz);
+                        if (idxAsc >= 0) {
+                            int pwrLevel = (gpu.availableFreqsKHz.size() - 1) - idxAsc;
+                            script.append("if [ -e ").append(gpu.path).append("min_pwrlevel ]; then\n");
+                            script.append("  mp=$(cat ").append(gpu.path).append("max_pwrlevel 2>/dev/null)\n");
+                            script.append("  if [ -n \"$mp\" ] && [ \"$mp\" -lt ").append(pwrLevel).append(" ]; then echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null; fi\n");
+                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("min_pwrlevel 2>/dev/null\n");
+                            script.append("fi\n");
+                        }
+                    } else if ("devfreq".equals(gpu.type)) {
+                        script.append("chmod 644 ").append(gpu.path).append("max_freq ").append(gpu.path).append("min_freq 2>/dev/null\n");
+                        script.append("gmin=$(cat ").append(gpu.path).append("min_freq 2>/dev/null)\n");
+                        script.append("if [ -n \"$gmin\" ] && [ \"$gmin\" -gt ").append(targetGpuHz).append(" ]; then echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("min_freq 2>/dev/null; fi\n");
+                        script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("max_freq 2>/dev/null\n");
+                    } else if ("exynos_gpu".equals(gpu.type)) {
+                        int val = gpu.rawUnitIsMHz ? targetGpuMHz : targetGpuKHz;
+                        script.append("chmod 644 ").append(gpu.path).append("gpu_max_clock ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
+                        script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_max_clock 2>/dev/null\n");
+                    } else if ("mtk_gpufreqv2".equals(gpu.type)) {
+                        Integer oppIdx = gpu.oppIndexByFreqKHz.get(targetGpuKHz);
+                        if (oppIdx != null) {
+                            script.append("if [ -e /sys/kernel/ged/hal/custom_upbound_gpu_freq ]; then echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null; fi\n");
+                        }
+                    } else if ("mtk_gpufreq".equals(gpu.type)) {
+                        int val = (targetGpuKHz >= gpu.maxFreqKHz) ? 0 : targetGpuKHz;
+                        script.append("if [ -e /proc/gpufreq/gpufreq_opp_freq ]; then echo ").append(val).append(" > /proc/gpufreq/gpufreq_opp_freq 2>/dev/null; fi\n");
+                    }
+                }
+
                 script.append("for i in $(seq 0 63); do\n");
                 script.append("  cd=\"/sys/devices/system/cpu/cpu$i/cpufreq\"\n");
                 script.append("  [ -d \"$cd\" ] || continue\n");
@@ -795,6 +1219,10 @@ public class MainActivity extends Activity {
                     }
                 }
 
+                if (markerSeen && appliedTargetGpuKHz != null && gpu != null) {
+                    gpu.currFreqKHz = appliedTargetGpuKHz;
+                }
+
                 JSONArray clusterArray = new JSONArray();
                 for (Map.Entry<Integer, Integer> entry : coreMaxMap.entrySet()) {
                     String ghz = String.format(Locale.GERMAN, "%.2f", entry.getKey() / 1_000_000.0);
@@ -803,8 +1231,11 @@ public class MainActivity extends Activity {
 
                 result.put("success", markerSeen);
                 result.put("clusterLines", clusterArray);
+                if (appliedTargetGpuKHz != null) {
+                    result.put("gpuFreq", appliedTargetGpuKHz);
+                }
                 result.put("message", markerSeen
-                        ? "Applied CPU speed via persistent root shell"
+                        ? "Applied CPU & GPU speed via persistent root shell"
                         : "Root command failed");
             } catch (Exception e) {
                 try {

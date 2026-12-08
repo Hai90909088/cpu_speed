@@ -8,6 +8,15 @@ export interface PolicyDetail {
   currMax: number | null;
 }
 
+export interface GpuInfoState {
+  supported: boolean;
+  name: string;
+  minFrequency: number | null;
+  maxFrequency: number | null;
+  currFrequency: number | null;
+  availableFrequencies?: number[];
+}
+
 export interface CPUInfoState {
   minFrequency: number | null;
   maxFrequency: number | null;
@@ -20,6 +29,7 @@ export interface CPUInfoState {
   clusterLines: string[];
   availableFrequencies?: number[];
   policies?: PolicyDetail[];
+  gpu?: GpuInfoState;
 }
 
 export function diffFrequency(info: Pick<CPUInfoState, 'minFrequency' | 'maxFrequency'>): number {
@@ -71,6 +81,11 @@ export function calcCurrentPercent(
 export function formatKHz(freq: number | null): string {
   if (freq == null || Number.isNaN(freq)) return 'Unknown';
   return `${freq} KHz`;
+}
+
+export function formatGpuMHz(freqKHz: number | null): string {
+  if (freqKHz == null || Number.isNaN(freqKHz)) return 'Unknown';
+  return `${Math.round(freqKHz / 1000)} MHz`;
 }
 
 export function formatGHzCluster(count: number, freqKHz: number): string {

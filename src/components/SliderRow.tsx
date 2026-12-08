@@ -10,6 +10,7 @@ interface SliderRowProps {
   maxFreq: number | null;
   availableFrequencies?: number[];
   disabled?: boolean;
+  formatValue?: (freq: number | null) => string;
   onChange: (nextPercentage: number) => void;
 }
 
@@ -23,6 +24,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
   maxFreq,
   availableFrequencies,
   disabled = false,
+  formatValue,
   onChange,
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -150,7 +152,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           {label}
         </span>
         <span className="text-[15px] font-normal tabular-nums text-neutral-800 dark:text-neutral-100">
-          {formatKHz(frequency)}
+          {formatValue ? formatValue(frequency) : formatKHz(frequency)}
         </span>
       </div>
 
