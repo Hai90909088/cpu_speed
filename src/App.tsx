@@ -47,6 +47,12 @@ export function App() {
     setMaxPercentage(maxPct);
   };
 
+  const triggerSavedFlash = () => {
+    setSavedFlash(true);
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => setSavedFlash(false), 900);
+  };
+
   const loadCPUInfo = async () => {
     setLoading(true);
     const info = await getCPUInfo();
@@ -108,9 +114,7 @@ export function App() {
       const res = await setCPUSpeed(cpuInfo, selectedMinFreq, selectedMaxFreq);
       setCpuInfo(res.state);
       if (res.success) {
-        setSavedFlash(true);
-        if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = window.setTimeout(() => setSavedFlash(false), 900);
+        triggerSavedFlash();
       }
     } finally {
       applyingRef.current = false;
@@ -145,8 +149,8 @@ export function App() {
                   onClick={handleScanCores}
                   className="w-full px-4 py-3 text-left text-sm flex items-center gap-3 hover:bg-white/10 cursor-pointer touch-manipulation"
                 >
-                  <Cpu className="w-4 h-4 text-[#29b6f6]" />
-                  Tự tìm các nhân CPU
+                  <Cpu className="w-4 h-4 text-[#29b6f6] shrink-0" />
+                  <span>Tự tìm các nhân CPU</span>
                 </button>
               </div>
             )}
@@ -238,6 +242,15 @@ export function App() {
                 {cpuInfo?.logicalCores ?? 0} nhân
               </span>
             </div>
+
+            {!scanning && cpuInfo?.maxFrequency != null && (
+              <div className="rounded bg-[#1f1f1f] border border-[#29b6f6]/40 px-3 py-2 flex items-center justify-between text-xs tabular-nums">
+                <span className="text-neutral-300">Xung tối đa chip:</span>
+                <span className="font-semibold text-[#29b6f6]">
+                  {cpuInfo.maxFrequency} KHz ({(cpuInfo.maxFrequency / 1_000_000).toFixed(2)} GHz)
+                </span>
+              </div>
+            )}
 
             {scanning ? (
               <div className="py-6 text-center text-sm text-neutral-300">
