@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -117,18 +118,34 @@ public class MainActivity extends Activity {
             this.path = path;
         }
 
+        void addAvailableFreq(int f) {
+            if (!availableFreqs.contains(f)) {
+                availableFreqs.add(f);
+                Collections.sort(availableFreqs);
+            }
+        }
+
         int clampAndSnapMax(int targetMax) {
-            int clamped = targetMax;
-            if (minFreq != null) clamped = Math.max(minFreq, clamped);
-            if (maxFreq != null) clamped = Math.min(maxFreq, clamped);
-            return snapToAvailable(clamped);
+            if (maxFreq != null && targetMax >= maxFreq) {
+                return maxFreq;
+            }
+            if (minFreq != null && targetMax <= minFreq) {
+                return minFreq;
+            }
+            return snapToAvailable(targetMax);
         }
 
         int clampAndSnapMin(int targetMin, int targetMax) {
             int clamped = targetMin;
-            if (minFreq != null) clamped = Math.max(minFreq, clamped);
-            if (maxFreq != null) clamped = Math.min(maxFreq, clamped);
-            clamped = Math.min(clamped, targetMax);
+            if (minFreq != null && clamped <= minFreq) {
+                return Math.min(minFreq, targetMax);
+            }
+            if (maxFreq != null && clamped >= maxFreq) {
+                return Math.min(maxFreq, targetMax);
+            }
+            if (clamped >= targetMax) {
+                return targetMax;
+            }
             return snapToAvailable(clamped);
         }
 
@@ -151,6 +168,7 @@ public class MainActivity extends Activity {
     public class CPUBridge {
 
         private final Map<String, PolicyInfo> cachedPolicies = new ConcurrentHashMap<>();
+        private volatile Integer cachedGlobalMax = null;
 
         private List<File> getCpuFreqDirs() {
             List<File> dirs = new ArrayList<>();
@@ -210,7 +228,10 @@ public class MainActivity extends Activity {
 
                     TreeSet<Integer> clusterAvail = new TreeSet<>();
                     readAvailableFreqsDirect(path + "scaling_available_frequencies", clusterAvail);
-                    policy.availableFreqs.addAll(clusterAvail);
+                    readAvailableFreqsDirect(path + "scaling_boost_frequencies", clusterAvail);
+                    for (Integer f : clusterAvail) {
+                        policy.addAvailableFreq(f);
+                    }
                     availableFreqs.addAll(clusterAvail);
 
                     if (minFreq == null || maxFreq == null || currMin == null || currMax == null || clusterAvail.isEmpty()) {
@@ -218,10 +239,12 @@ public class MainActivity extends Activity {
                     }
 
                     if (minFreq != null) {
+                        policy.addAvailableFreq(minFreq);
                         globalMin = (globalMin == null) ? minFreq : Math.min(globalMin, minFreq);
                         availableFreqs.add(minFreq);
                     }
                     if (maxFreq != null) {
+                        policy.addAvailableFreq(maxFreq);
                         globalMax = (globalMax == null) ? maxFreq : Math.max(globalMax, maxFreq);
                         availableFreqs.add(maxFreq);
                     }
@@ -248,7 +271,7 @@ public class MainActivity extends Activity {
                             "echo \"MAX:$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\"; " +
                             "echo \"CMIN:$(cat \"$d/scaling_min_freq\" 2>/dev/null)\"; " +
                             "echo \"CMAX:$(cat \"$d/scaling_max_freq\" 2>/dev/null)\"; " +
-                            "echo \"AVAIL:$(cat \"$d/scaling_available_frequencies\" 2>/dev/null)\"; " +
+                            "echo \"AVAIL:$(cat \"$d/scaling_available_frequencies\" 2>/dev/null) $(cat \"$d/scaling_boost_frequencies\" 2>/dev/null)\"; " +
                             "done; " +
                             "for i in 0 1 2 3 4 5 6 7 8 9 10 11; do " +
                             "cd=\"/sys/devices/system/cpu/cpu$i/cpufreq\"; " +
@@ -274,14 +297,20 @@ public class MainActivity extends Activity {
                             } else if (line.startsWith("MIN:")) {
                                 Integer v = parseIntSafe(line.substring(4));
                                 if (v != null) {
-                                    if (current != null) current.minFreq = v;
+                                    if (current != null) {
+                                        current.minFreq = v;
+                                        current.addAvailableFreq(v);
+                                    }
                                     globalMin = (globalMin == null) ? v : Math.min(globalMin, v);
                                     availableFreqs.add(v);
                                 }
                             } else if (line.startsWith("MAX:")) {
                                 Integer v = parseIntSafe(line.substring(4));
                                 if (v != null) {
-                                    if (current != null) current.maxFreq = v;
+                                    if (current != null) {
+                                        current.maxFreq = v;
+                                        current.addAvailableFreq(v);
+                                    }
                                     globalMax = (globalMax == null) ? v : Math.max(globalMax, v);
                                     availableFreqs.add(v);
                                 }
@@ -299,8 +328,8 @@ public class MainActivity extends Activity {
                                 for (String tok : line.substring(6).trim().split("\\s+")) {
                                     Integer v = parseIntSafe(tok);
                                     if (v != null) {
-                                        if (current != null && !current.availableFreqs.contains(v)) {
-                                            current.availableFreqs.add(v);
+                                        if (current != null) {
+                                            current.addAvailableFreq(v);
                                         }
                                         availableFreqs.add(v);
                                     }
@@ -333,6 +362,8 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
+
+                cachedGlobalMax = globalMax;
 
                 obj.put("minFrequency", globalMin != null ? globalMin : JSONObject.NULL);
                 obj.put("maxFrequency", globalMax != null ? globalMax : JSONObject.NULL);
@@ -371,7 +402,6 @@ public class MainActivity extends Activity {
         public String scanCPUCores() {
             JSONObject result = new JSONObject();
             try {
-                // Force fresh discovery of all CPU policies and cores via root
                 String dump = runSuAndRead(
                         "for d in /sys/devices/system/cpu/cpufreq/policy*; do " +
                         "[ -d \"$d\" ] || continue; " +
@@ -413,7 +443,6 @@ public class MainActivity extends Activity {
                     if (currentObj != null) policiesArr.put(currentObj);
                 }
 
-                // Refresh base CPUInfo too
                 JSONObject info = new JSONObject(getCPUInfo());
                 info.put("policies", policiesArr);
                 return info.toString();
@@ -435,8 +464,15 @@ public class MainActivity extends Activity {
             try {
                 StringBuilder script = new StringBuilder();
 
+                // Enable cpufreq boost if requesting top chip frequency so boost bins (e.g. 3187 MHz) are accepted
+                if (cachedGlobalMax != null && maxFreq >= cachedGlobalMax) {
+                    script.append("if [ -e /sys/devices/system/cpu/cpufreq/boost ]; then\n");
+                    script.append("  chmod 644 /sys/devices/system/cpu/cpufreq/boost 2>/dev/null\n");
+                    script.append("  echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null\n");
+                    script.append("fi\n");
+                }
+
                 if (!cachedPolicies.isEmpty()) {
-                    // Precomputed per-policy writes executed simultaneously in parallel subshells
                     script.append("apply_all() {\n");
                     for (PolicyInfo policy : cachedPolicies.values()) {
                         int targetMax = policy.clampAndSnapMax(maxFreq);
@@ -452,13 +488,12 @@ public class MainActivity extends Activity {
                     script.append("  wait\n");
                     script.append("}\n");
                 } else {
-                    // Dynamic fallback scanning /sys/devices/system/cpu/cpufreq/policy* in parallel
                     script.append("REQ_MIN=").append(minFreq).append("\n");
                     script.append("REQ_MAX=").append(maxFreq).append("\n");
                     script.append("snap_freq() {\n");
                     script.append("  t=$1; cmin=$2; cmax=$3; av=\"$4\"\n");
-                    script.append("  [ -n \"$cmin\" ] && [ \"$t\" -lt \"$cmin\" ] && t=$cmin\n");
-                    script.append("  [ -n \"$cmax\" ] && [ \"$t\" -gt \"$cmax\" ] && t=$cmax\n");
+                    script.append("  if [ -n \"$cmax\" ] && [ \"$t\" -ge \"$cmax\" ]; then echo \"$cmax\"; return; fi\n");
+                    script.append("  if [ -n \"$cmin\" ] && [ \"$t\" -le \"$cmin\" ]; then echo \"$cmin\"; return; fi\n");
                     script.append("  if [ -n \"$av\" ]; then\n");
                     script.append("    best=\"\"; bestd=999999999\n");
                     script.append("    for f in $av; do\n");
@@ -475,9 +510,10 @@ public class MainActivity extends Activity {
                     script.append("    (\n");
                     script.append("      cmin=$(cat \"$d/cpuinfo_min_freq\" 2>/dev/null)\n");
                     script.append("      cmax=$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\n");
-                    script.append("      cav=$(cat \"$d/scaling_available_frequencies\" 2>/dev/null)\n");
+                    script.append("      cav=\"$(cat \"$d/scaling_available_frequencies\" 2>/dev/null) $(cat \"$d/scaling_boost_frequencies\" 2>/dev/null)\"\n");
                     script.append("      tmax=$(snap_freq \"$REQ_MAX\" \"$cmin\" \"$cmax\" \"$cav\")\n");
                     script.append("      tmin=$(snap_freq \"$REQ_MIN\" \"$cmin\" \"$tmax\" \"$cav\")\n");
+                    script.append("      [ \"$tmin\" -gt \"$tmax\" ] && tmin=$tmax\n");
                     script.append("      chmod 644 \"$d/scaling_max_freq\" \"$d/scaling_min_freq\" 2>/dev/null\n");
                     script.append("      echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
                     script.append("      echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
@@ -488,7 +524,6 @@ public class MainActivity extends Activity {
                     script.append("}\n");
                 }
 
-                // Also update msm_performance limits simultaneously if present
                 script.append("if [ -e /sys/module/msm_performance/parameters/cpu_max_freq ]; then\n");
                 script.append("  max_s=\"\"; min_s=\"\"\n");
                 script.append("  for i in 0 1 2 3 4 5 6 7 8 9 10 11; do\n");
