@@ -16,12 +16,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
-import java.io.DataOutputStream;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -36,6 +37,7 @@ public class MainActivity extends Activity {
     private static final String APP_ORIGIN = "https://appassets.androidplatform.net";
     private static final String CPUFREQ_POLICY_ROOT = "/sys/devices/system/cpu/cpufreq";
     private WebView webView;
+    private CPUBridge cpuBridge;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -50,9 +52,20 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
 
-        webView.addJavascriptInterface(new CPUBridge(), "AndroidCPU");
+        cpuBridge = new CPUBridge();
+        new Thread(() -> cpuBridge.warmupSu(), "cpuspeed-su-warmup").start();
+
+        webView.addJavascriptInterface(cpuBridge, "AndroidCPU");
         webView.setWebViewClient(new LocalAssetWebViewClient());
         webView.loadUrl(APP_ORIGIN + "/index.html");
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (cpuBridge != null) {
+            cpuBridge.shutdownSu();
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -168,6 +181,133 @@ public class MainActivity extends Activity {
     public class CPUBridge {
 
         private final Map<String, PolicyInfo> cachedPolicies = new ConcurrentHashMap<>();
+        private final Object suLock = new Object();
+        private Process suProcess;
+        private BufferedWriter suWriter;
+        private BufferedReader suReader;
+        private int suCommandSeq = 0;
+
+        void warmupSu() {
+            synchronized (suLock) {
+                try {
+                    ensureSuLocked();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        void shutdownSu() {
+            synchronized (suLock) {
+                if (suWriter != null) {
+                    try {
+                        suWriter.write("exit\n");
+                        suWriter.flush();
+                    } catch (Exception ignored) {
+                    }
+                }
+                closeSuLocked();
+            }
+        }
+
+        private void closeSuLocked() {
+            if (suWriter != null) {
+                try {
+                    suWriter.close();
+                } catch (IOException ignored) {
+                }
+                suWriter = null;
+            }
+            if (suReader != null) {
+                try {
+                    suReader.close();
+                } catch (IOException ignored) {
+                }
+                suReader = null;
+            }
+            if (suProcess != null) {
+                try {
+                    suProcess.destroy();
+                } catch (Exception ignored) {
+                }
+                suProcess = null;
+            }
+        }
+
+        private void ensureSuLocked() throws IOException {
+            if (suProcess != null) {
+                try {
+                    suProcess.exitValue();
+                    closeSuLocked();
+                } catch (IllegalThreadStateException stillRunning) {
+                    if (suWriter != null && suReader != null) {
+                        return;
+                    }
+                    closeSuLocked();
+                }
+            }
+
+            ProcessBuilder pb = new ProcessBuilder("su");
+            pb.redirectErrorStream(true);
+            suProcess = pb.start();
+            suWriter = new BufferedWriter(new OutputStreamWriter(suProcess.getOutputStream(), "UTF-8"));
+            suReader = new BufferedReader(new InputStreamReader(suProcess.getInputStream(), "UTF-8"));
+
+            suWriter.write("echo __CPUSPEED_SU_READY__\n");
+            suWriter.flush();
+
+            String line;
+            boolean ready = false;
+            while ((line = suReader.readLine()) != null) {
+                if (line.contains("__CPUSPEED_SU_READY__")) {
+                    ready = true;
+                    break;
+                }
+            }
+            if (!ready) {
+                closeSuLocked();
+                throw new IOException("Root shell failed to initialize");
+            }
+        }
+
+        private String execPersistentSu(String script) throws IOException {
+            synchronized (suLock) {
+                IOException lastError = null;
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        ensureSuLocked();
+                        int seq = ++suCommandSeq;
+                        String marker = "__CPUSPEED_DONE_" + seq + "__:";
+
+                        suWriter.write(script);
+                        if (!script.endsWith("\n")) {
+                            suWriter.write('\n');
+                        }
+                        suWriter.write("echo \"" + marker + "$?\"\n");
+                        suWriter.flush();
+
+                        StringBuilder out = new StringBuilder();
+                        String line;
+                        boolean done = false;
+                        while ((line = suReader.readLine()) != null) {
+                            int idx = line.indexOf(marker);
+                            if (idx >= 0) {
+                                done = true;
+                                break;
+                            }
+                            out.append(line).append('\n');
+                        }
+                        if (!done) {
+                            throw new IOException("Persistent su shell terminated unexpectedly");
+                        }
+                        return out.toString();
+                    } catch (IOException e) {
+                        lastError = e;
+                        closeSuLocked();
+                    }
+                }
+                throw lastError != null ? lastError : new IOException("Root shell unavailable");
+            }
+        }
 
         private int extractTrailingInt(String name) {
             int end = name.length();
@@ -547,8 +687,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String setSpeed(int minFreq, int maxFreq) {
             JSONObject result = new JSONObject();
-            Process process = null;
-            DataOutputStream os = null;
             try {
                 if (cachedPolicies.isEmpty()) {
                     getCPUInfo();
@@ -567,6 +705,7 @@ public class MainActivity extends Activity {
                         script.append("    echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
                         script.append("    echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
                         script.append("    echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
+                        script.append("    echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
                         script.append("  ) &\n");
                     }
                     script.append("  wait\n");
@@ -616,6 +755,7 @@ public class MainActivity extends Activity {
                     script.append("      echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
                     script.append("      echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
                     script.append("      echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
+                    script.append("      echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
                     script.append("    ) &\n");
                     script.append("  done\n");
                     script.append("  wait\n");
@@ -631,44 +771,47 @@ public class MainActivity extends Activity {
                 script.append("fi\n");
 
                 script.append("apply_all\n");
-                script.append("sleep 0.05\n");
-                script.append("apply_all\n");
+                script.append("for i in $(seq 0 63); do\n");
+                script.append("  cd=\"/sys/devices/system/cpu/cpu$i/cpufreq\"\n");
+                script.append("  [ -d \"$cd\" ] || continue\n");
+                script.append("  f=$(cat \"$cd/scaling_max_freq\" 2>/dev/null)\n");
+                script.append("  [ -n \"$f\" ] && echo \"CORE:$f\"\n");
+                script.append("done\n");
                 script.append("echo __CPUSPEED_OK__\n");
-                script.append("exit 0\n");
 
-                process = Runtime.getRuntime().exec("su");
-                os = new DataOutputStream(process.getOutputStream());
-                os.writeBytes(script.toString());
-                os.flush();
-
-                BufferedReader br = new BufferedReader(new InputStreamReader(process.getInputStream()));
+                String out = execPersistentSu(script.toString());
                 boolean markerSeen = false;
-                String line;
-                while ((line = br.readLine()) != null) {
+                LinkedHashMap<Integer, Integer> coreMaxMap = new LinkedHashMap<>();
+                for (String rawLine : out.split("\n")) {
+                    String line = rawLine.trim();
                     if (line.contains("__CPUSPEED_OK__")) {
                         markerSeen = true;
+                    } else if (line.startsWith("CORE:")) {
+                        Integer v = parseIntSafe(line.substring(5));
+                        if (v != null && v > 0) {
+                            Integer c = coreMaxMap.get(v);
+                            coreMaxMap.put(v, c == null ? 1 : c + 1);
+                        }
                     }
                 }
-                br.close();
 
-                int exitCode = process.waitFor();
-                boolean ok = markerSeen || exitCode == 0;
-                result.put("success", ok);
-                result.put("message", ok
-                        ? "Applied CPU speed via root"
-                        : "Root command failed (exit code " + exitCode + ")");
+                JSONArray clusterArray = new JSONArray();
+                for (Map.Entry<Integer, Integer> entry : coreMaxMap.entrySet()) {
+                    String ghz = String.format(Locale.GERMAN, "%.2f", entry.getKey() / 1_000_000.0);
+                    clusterArray.put(entry.getValue() + " x " + ghz + " GHz");
+                }
+
+                result.put("success", markerSeen);
+                result.put("clusterLines", clusterArray);
+                result.put("message", markerSeen
+                        ? "Applied CPU speed via persistent root shell"
+                        : "Root command failed");
             } catch (Exception e) {
                 try {
                     result.put("success", false);
                     result.put("message", "Root access unavailable: " + e.getMessage());
                 } catch (Exception ignored) {
                 }
-            } finally {
-                try {
-                    if (os != null) os.close();
-                } catch (IOException ignored) {
-                }
-                if (process != null) process.destroy();
             }
             return result.toString();
         }
@@ -708,22 +851,10 @@ public class MainActivity extends Activity {
         }
 
         private String runSuAndRead(String cmd) {
-            Process p = null;
             try {
-                p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
-                BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line).append('\n');
-                }
-                br.close();
-                p.waitFor();
-                return sb.toString();
+                return execPersistentSu(cmd);
             } catch (Exception e) {
                 return null;
-            } finally {
-                if (p != null) p.destroy();
             }
         }
     }

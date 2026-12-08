@@ -25,6 +25,8 @@ export function App() {
   const applyingRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const savePointerRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
@@ -105,13 +107,18 @@ export function App() {
   };
 
   const handleUpdateSpeed = async () => {
-    if (applyingRef.current || !cpuInfo || selectedMinFreq == null || selectedMaxFreq == null) {
+    if (applyingRef.current || !cpuInfo) {
+      return;
+    }
+    const targetMin = calcFrequency(cpuInfo, minPctRef.current);
+    const targetMax = calcFrequency(cpuInfo, maxPctRef.current);
+    if (targetMin == null || targetMax == null) {
       return;
     }
     applyingRef.current = true;
     setApplying(true);
     try {
-      const res = await setCPUSpeed(cpuInfo, selectedMinFreq, selectedMaxFreq);
+      const res = await setCPUSpeed(cpuInfo, targetMin, targetMax);
       setCpuInfo(res.state);
       if (res.success) {
         triggerSavedFlash();
@@ -209,7 +216,34 @@ export function App() {
       <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-30">
         <button
           type="button"
-          onClick={handleUpdateSpeed}
+          onPointerDown={(e) => {
+            if (isUnavailable || loading || applyingRef.current) return;
+            savePointerRef.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerUp={(e) => {
+            const start = savePointerRef.current;
+            savePointerRef.current = null;
+            if (!start || isUnavailable || loading || applyingRef.current) return;
+            const dx = e.clientX - start.x;
+            const dy = e.clientY - start.y;
+            if (dx * dx + dy * dy <= 28 * 28) {
+              suppressClickRef.current = true;
+              window.setTimeout(() => {
+                suppressClickRef.current = false;
+              }, 350);
+              handleUpdateSpeed();
+            }
+          }}
+          onPointerCancel={() => {
+            savePointerRef.current = null;
+          }}
+          onClick={() => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              return;
+            }
+            handleUpdateSpeed();
+          }}
           disabled={isUnavailable || loading || applying}
           aria-label="Save CPU speed"
           title="Save CPU speed"
