@@ -15,6 +15,7 @@ export function App() {
   const [applying, setApplying] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
 
+  const applyingRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -55,17 +56,22 @@ export function App() {
   };
 
   const handleUpdateSpeed = async () => {
-    if (!cpuInfo || selectedMinFreq == null || selectedMaxFreq == null) {
+    if (applyingRef.current || !cpuInfo || selectedMinFreq == null || selectedMaxFreq == null) {
       return;
     }
+    applyingRef.current = true;
     setApplying(true);
-    const res = await setCPUSpeed(cpuInfo, selectedMinFreq, selectedMaxFreq);
-    setCpuInfo(res.state);
-    setApplying(false);
-    if (res.success) {
-      setSavedFlash(true);
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => setSavedFlash(false), 900);
+    try {
+      const res = await setCPUSpeed(cpuInfo, selectedMinFreq, selectedMaxFreq);
+      setCpuInfo(res.state);
+      if (res.success) {
+        setSavedFlash(true);
+        if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = window.setTimeout(() => setSavedFlash(false), 900);
+      }
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
     }
   };
 
@@ -136,7 +142,7 @@ export function App() {
           disabled={isUnavailable || loading || applying}
           aria-label="Save CPU speed"
           title="Save CPU speed"
-          className="w-16 h-16 rounded-full bg-[#e91e63] hover:bg-[#d81b60] active:scale-95 text-white shadow-[0_8px_20px_rgba(0,0,0,0.48)] flex items-center justify-center disabled:opacity-45 transition-all cursor-pointer disabled:cursor-not-allowed"
+          className="w-16 h-16 rounded-full bg-[#e91e63] hover:bg-[#d81b60] active:scale-95 text-white shadow-[0_8px_20px_rgba(0,0,0,0.48)] flex items-center justify-center disabled:opacity-45 transition-all cursor-pointer disabled:cursor-not-allowed touch-manipulation select-none"
         >
           {savedFlash ? (
             <Check className="w-7 h-7" />
