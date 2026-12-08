@@ -272,6 +272,8 @@ export function App() {
               label="Max"
               percentage={maxPercentage}
               frequency={selectedMaxFreq}
+              minFreq={cpuInfo?.minFrequency ?? null}
+              maxFreq={cpuInfo?.maxFrequency ?? null}
               disabled={isUnavailable}
               onChange={handleChangeMaxSlider}
             />
@@ -280,6 +282,8 @@ export function App() {
               label="Min"
               percentage={minPercentage}
               frequency={selectedMinFreq}
+              minFreq={cpuInfo?.minFrequency ?? null}
+              maxFreq={cpuInfo?.maxFrequency ?? null}
               disabled={isUnavailable}
               onChange={handleChangeMinSlider}
             />
