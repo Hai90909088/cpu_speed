@@ -28,7 +28,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
 
 public class MainActivity extends Activity {
 
@@ -106,50 +105,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private static class ClusterInfo {
-        final String path;
-        Integer minFreq;
-        Integer maxFreq;
-        final List<Integer> availableFreqs = new ArrayList<>();
-
-        ClusterInfo(String path) {
-            this.path = path;
-        }
-
-        int clampAndSnapMin(int targetMin, int targetMax) {
-            int clamped = targetMin;
-            if (minFreq != null) clamped = Math.max(minFreq, clamped);
-            if (maxFreq != null) clamped = Math.min(maxFreq, clamped);
-            clamped = Math.min(clamped, targetMax);
-            return snapToAvailable(clamped);
-        }
-
-        int clampAndSnapMax(int targetMax) {
-            int clamped = targetMax;
-            if (minFreq != null) clamped = Math.max(minFreq, clamped);
-            if (maxFreq != null) clamped = Math.min(maxFreq, clamped);
-            return snapToAvailable(clamped);
-        }
-
-        private int snapToAvailable(int target) {
-            if (availableFreqs.isEmpty()) return target;
-            int best = availableFreqs.get(0);
-            int bestDist = Math.abs(target - best);
-            for (int i = 1; i < availableFreqs.size(); i++) {
-                int f = availableFreqs.get(i);
-                int d = Math.abs(target - f);
-                if (d < bestDist) {
-                    bestDist = d;
-                    best = f;
-                }
-            }
-            return best;
-        }
-    }
-
     public class CPUBridge {
-
-        private final Map<String, ClusterInfo> cachedClusters = new ConcurrentHashMap<>();
 
         private List<File> getCpuFreqDirs() {
             List<File> dirs = new ArrayList<>();
@@ -191,25 +147,22 @@ public class MainActivity extends Activity {
                 Integer globalCurrMin = null;
                 Integer globalCurrMax = null;
                 TreeSet<Integer> availableFreqs = new TreeSet<>();
-
-                cachedClusters.clear();
+                boolean needsRootRead = false;
 
                 for (File dir : dirs) {
                     String path = dir.getAbsolutePath() + "/";
-                    ClusterInfo cluster = new ClusterInfo(path);
-
                     Integer minFreq = readFreqDirect(path + "cpuinfo_min_freq");
                     Integer maxFreq = readFreqDirect(path + "cpuinfo_max_freq");
                     Integer currMin = readFreqDirect(path + "scaling_min_freq");
                     Integer currMax = readFreqDirect(path + "scaling_max_freq");
 
-                    cluster.minFreq = minFreq;
-                    cluster.maxFreq = maxFreq;
-
                     TreeSet<Integer> clusterAvail = new TreeSet<>();
                     readAvailableFreqsDirect(path + "scaling_available_frequencies", clusterAvail);
-                    cluster.availableFreqs.addAll(clusterAvail);
                     availableFreqs.addAll(clusterAvail);
+
+                    if (minFreq == null || maxFreq == null || currMin == null || currMax == null || clusterAvail.isEmpty()) {
+                        needsRootRead = true;
+                    }
 
                     if (minFreq != null) {
                         globalMin = (globalMin == null) ? minFreq : Math.min(globalMin, minFreq);
@@ -225,71 +178,86 @@ public class MainActivity extends Activity {
                     if (currMax != null) {
                         globalCurrMax = (globalCurrMax == null) ? currMax : Math.max(globalCurrMax, currMax);
                     }
-
-                    cachedClusters.put(path, cluster);
                 }
 
-                // Single su batch fallback if direct sysfs read failed
-                if (globalMax == null) {
+                LinkedHashMap<Integer, Integer> coreMaxMap = new LinkedHashMap<>();
+
+                if (needsRootRead) {
                     String suDump = runSuAndRead(
                             "for d in /sys/devices/system/cpu/cpufreq/policy* /sys/devices/system/cpu/cpu*/cpufreq; do " +
-                            "[ -d \"$d\" ] && echo \"DIR:$d\" && " +
-                            "echo \"MIN:$(cat \"$d/cpuinfo_min_freq\" 2>/dev/null)\" && " +
-                            "echo \"MAX:$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\" && " +
-                            "echo \"CMIN:$(cat \"$d/scaling_min_freq\" 2>/dev/null)\" && " +
-                            "echo \"CMAX:$(cat \"$d/scaling_max_freq\" 2>/dev/null)\" && " +
+                            "[ -d \"$d\" ] || continue; " +
+                            "echo \"MIN:$(cat \"$d/cpuinfo_min_freq\" 2>/dev/null)\"; " +
+                            "echo \"MAX:$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\"; " +
+                            "echo \"CMIN:$(cat \"$d/scaling_min_freq\" 2>/dev/null)\"; " +
+                            "echo \"CMAX:$(cat \"$d/scaling_max_freq\" 2>/dev/null)\"; " +
                             "echo \"AVAIL:$(cat \"$d/scaling_available_frequencies\" 2>/dev/null)\"; " +
+                            "done; " +
+                            "for i in 0 1 2 3 4 5 6 7 8 9 10 11; do " +
+                            "cd=\"/sys/devices/system/cpu/cpu$i/cpufreq\"; " +
+                            "[ -d \"$cd\" ] || continue; " +
+                            "f=$(cat \"$cd/scaling_max_freq\" 2>/dev/null); " +
+                            "[ -z \"$f\" ] && f=$(cat \"$cd/cpuinfo_max_freq\" 2>/dev/null); " +
+                            "[ -n \"$f\" ] && echo \"CORE:$f\"; " +
                             "done"
                     );
                     if (suDump != null) {
-                        ClusterInfo current = null;
+                        Integer rootCurrMin = null;
+                        Integer rootCurrMax = null;
                         for (String rawLine : suDump.split("\n")) {
                             String line = rawLine.trim();
-                            if (line.startsWith("DIR:")) {
-                                String p = line.substring(4).trim() + "/";
-                                current = cachedClusters.get(p);
-                                if (current == null) {
-                                    current = new ClusterInfo(p);
-                                    cachedClusters.put(p, current);
-                                }
-                            } else if (line.startsWith("MIN:")) {
+                            if (line.startsWith("MIN:")) {
                                 Integer v = parseIntSafe(line.substring(4));
                                 if (v != null) {
-                                    if (current != null) current.minFreq = v;
                                     globalMin = (globalMin == null) ? v : Math.min(globalMin, v);
                                     availableFreqs.add(v);
                                 }
                             } else if (line.startsWith("MAX:")) {
                                 Integer v = parseIntSafe(line.substring(4));
                                 if (v != null) {
-                                    if (current != null) current.maxFreq = v;
                                     globalMax = (globalMax == null) ? v : Math.max(globalMax, v);
                                     availableFreqs.add(v);
                                 }
                             } else if (line.startsWith("CMIN:")) {
                                 Integer v = parseIntSafe(line.substring(5));
                                 if (v != null) {
-                                    globalCurrMin = (globalCurrMin == null) ? v : Math.max(globalCurrMin, v);
+                                    rootCurrMin = (rootCurrMin == null) ? v : Math.max(rootCurrMin, v);
                                 }
                             } else if (line.startsWith("CMAX:")) {
                                 Integer v = parseIntSafe(line.substring(5));
                                 if (v != null) {
-                                    globalCurrMax = (globalCurrMax == null) ? v : Math.max(globalCurrMax, v);
+                                    rootCurrMax = (rootCurrMax == null) ? v : Math.max(rootCurrMax, v);
                                 }
                             } else if (line.startsWith("AVAIL:")) {
                                 for (String tok : line.substring(6).trim().split("\\s+")) {
                                     Integer v = parseIntSafe(tok);
-                                    if (v != null) {
-                                        if (current != null && !current.availableFreqs.contains(v)) {
-                                            current.availableFreqs.add(v);
-                                        }
-                                        availableFreqs.add(v);
-                                    }
+                                    if (v != null) availableFreqs.add(v);
+                                }
+                            } else if (line.startsWith("CORE:")) {
+                                Integer v = parseIntSafe(line.substring(5));
+                                if (v != null) {
+                                    Integer c = coreMaxMap.get(v);
+                                    coreMaxMap.put(v, c == null ? 1 : c + 1);
                                 }
                             }
                         }
+                        if (rootCurrMin != null) globalCurrMin = rootCurrMin;
+                        if (rootCurrMax != null) globalCurrMax = rootCurrMax;
                         if (globalCurrMin == null) globalCurrMin = globalMin;
                         if (globalCurrMax == null) globalCurrMax = globalMax;
+                    }
+                }
+
+                if (coreMaxMap.isEmpty()) {
+                    for (int i = 0; i < cores; i++) {
+                        String coreDir = "/sys/devices/system/cpu/cpu" + i + "/cpufreq/";
+                        Integer freq = readFreqDirect(coreDir + "scaling_max_freq");
+                        if (freq == null) {
+                            freq = readFreqDirect(coreDir + "cpuinfo_max_freq");
+                        }
+                        if (freq != null) {
+                            Integer c = coreMaxMap.get(freq);
+                            coreMaxMap.put(freq, c == null ? 1 : c + 1);
+                        }
                     }
                 }
 
@@ -306,19 +274,7 @@ public class MainActivity extends Activity {
                 obj.put("availableFrequencies", availArr);
 
                 JSONArray clusterArray = new JSONArray();
-                LinkedHashMap<Integer, Integer> counts = new LinkedHashMap<>();
-                for (int i = 0; i < cores; i++) {
-                    String coreDir = "/sys/devices/system/cpu/cpu" + i + "/cpufreq/";
-                    Integer freq = readFreqDirect(coreDir + "cpuinfo_max_freq");
-                    if (freq == null) {
-                        freq = readFreqDirect(coreDir + "scaling_cur_freq");
-                    }
-                    if (freq != null) {
-                        Integer c = counts.get(freq);
-                        counts.put(freq, c == null ? 1 : c + 1);
-                    }
-                }
-                for (Map.Entry<Integer, Integer> entry : counts.entrySet()) {
+                for (Map.Entry<Integer, Integer> entry : coreMaxMap.entrySet()) {
                     String ghz = String.format(Locale.GERMAN, "%.2f", entry.getKey() / 1_000_000.0);
                     clusterArray.put(entry.getValue() + " x " + ghz + " GHz");
                 }
@@ -344,48 +300,64 @@ public class MainActivity extends Activity {
             Process process = null;
             DataOutputStream os = null;
             try {
-                if (cachedClusters.isEmpty()) {
-                    for (File dir : getCpuFreqDirs()) {
-                        String path = dir.getAbsolutePath() + "/";
-                        ClusterInfo cluster = new ClusterInfo(path);
-                        cluster.minFreq = readFreqDirect(path + "cpuinfo_min_freq");
-                        cluster.maxFreq = readFreqDirect(path + "cpuinfo_max_freq");
-                        TreeSet<Integer> avail = new TreeSet<>();
-                        readAvailableFreqsDirect(path + "scaling_available_frequencies", avail);
-                        cluster.availableFreqs.addAll(avail);
-                        cachedClusters.put(path, cluster);
-                    }
-                }
-
-                StringBuilder script = new StringBuilder();
-                for (ClusterInfo cluster : cachedClusters.values()) {
-                    int targetMax = cluster.clampAndSnapMax(maxFreq);
-                    int targetMin = cluster.clampAndSnapMin(minFreq, targetMax);
-                    String base = cluster.path;
-
-                    // Unlock permissions if needed and apply max -> min -> max
-                    script.append("chmod 644 ").append(base).append("scaling_max_freq ").append(base).append("scaling_min_freq 2>/dev/null\n");
-                    script.append("echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
-                    script.append("echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
-                    script.append("echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
-                }
-
-                // Second immediate pass after short settle to override kernel touch-boost / perfd race
-                script.append("sleep 0.05\n");
-                for (ClusterInfo cluster : cachedClusters.values()) {
-                    int targetMax = cluster.clampAndSnapMax(maxFreq);
-                    int targetMin = cluster.clampAndSnapMin(minFreq, targetMax);
-                    String base = cluster.path;
-                    script.append("echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
-                    script.append("echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
-                    script.append("echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
-                }
-                script.append("echo __CPUSPEED_OK__\n");
-                script.append("exit 0\n");
+                // Do all per-cluster bounds reading, clamping, snapping, and msm_performance unlocking directly as root
+                String script =
+                        "REQ_MIN=" + minFreq + "\n" +
+                        "REQ_MAX=" + maxFreq + "\n" +
+                        "snap_freq() {\n" +
+                        "  t=$1; cmin=$2; cmax=$3; av=\"$4\"\n" +
+                        "  [ -n \"$cmin\" ] && [ \"$t\" -lt \"$cmin\" ] && t=$cmin\n" +
+                        "  [ -n \"$cmax\" ] && [ \"$t\" -gt \"$cmax\" ] && t=$cmax\n" +
+                        "  if [ -n \"$av\" ]; then\n" +
+                        "    best=\"\"; bestd=999999999\n" +
+                        "    for f in $av; do\n" +
+                        "      d=$((t - f))\n" +
+                        "      [ \"$d\" -lt 0 ] && d=$((-d))\n" +
+                        "      if [ \"$d\" -lt \"$bestd\" ]; then bestd=$d; best=$f; fi\n" +
+                        "    done\n" +
+                        "    [ -n \"$best\" ] && t=$best\n" +
+                        "  fi\n" +
+                        "  echo \"$t\"\n" +
+                        "}\n" +
+                        "apply_all() {\n" +
+                        "  if [ -e /sys/module/msm_performance/parameters/cpu_max_freq ]; then\n" +
+                        "    max_s=\"\"; min_s=\"\"\n" +
+                        "    for i in 0 1 2 3 4 5 6 7 8 9 10 11; do\n" +
+                        "      cd=\"/sys/devices/system/cpu/cpu$i/cpufreq\"\n" +
+                        "      [ -d \"$cd\" ] || continue\n" +
+                        "      cmin=$(cat \"$cd/cpuinfo_min_freq\" 2>/dev/null)\n" +
+                        "      cmax=$(cat \"$cd/cpuinfo_max_freq\" 2>/dev/null)\n" +
+                        "      cav=$(cat \"$cd/scaling_available_frequencies\" 2>/dev/null)\n" +
+                        "      tmax=$(snap_freq \"$REQ_MAX\" \"$cmin\" \"$cmax\" \"$cav\")\n" +
+                        "      tmin=$(snap_freq \"$REQ_MIN\" \"$cmin\" \"$tmax\" \"$cav\")\n" +
+                        "      max_s=\"$max_s $i:$tmax\"; min_s=\"$min_s $i:$tmin\"\n" +
+                        "    done\n" +
+                        "    chmod 644 /sys/module/msm_performance/parameters/cpu_max_freq /sys/module/msm_performance/parameters/cpu_min_freq 2>/dev/null\n" +
+                        "    echo \"${max_s# }\" > /sys/module/msm_performance/parameters/cpu_max_freq 2>/dev/null\n" +
+                        "    echo \"${min_s# }\" > /sys/module/msm_performance/parameters/cpu_min_freq 2>/dev/null\n" +
+                        "  fi\n" +
+                        "  for d in /sys/devices/system/cpu/cpufreq/policy* /sys/devices/system/cpu/cpu*/cpufreq; do\n" +
+                        "    [ -d \"$d\" ] || continue\n" +
+                        "    cmin=$(cat \"$d/cpuinfo_min_freq\" 2>/dev/null)\n" +
+                        "    cmax=$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\n" +
+                        "    cav=$(cat \"$d/scaling_available_frequencies\" 2>/dev/null)\n" +
+                        "    tmax=$(snap_freq \"$REQ_MAX\" \"$cmin\" \"$cmax\" \"$cav\")\n" +
+                        "    tmin=$(snap_freq \"$REQ_MIN\" \"$cmin\" \"$tmax\" \"$cav\")\n" +
+                        "    chmod 644 \"$d/scaling_max_freq\" \"$d/scaling_min_freq\" 2>/dev/null\n" +
+                        "    echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n" +
+                        "    echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n" +
+                        "    echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n" +
+                        "  done\n" +
+                        "}\n" +
+                        "apply_all\n" +
+                        "sleep 0.05\n" +
+                        "apply_all\n" +
+                        "echo __CPUSPEED_OK__\n" +
+                        "exit 0\n";
 
                 process = Runtime.getRuntime().exec("su");
                 os = new DataOutputStream(process.getOutputStream());
-                os.writeBytes(script.toString());
+                os.writeBytes(script);
                 os.flush();
 
                 BufferedReader br = new BufferedReader(new InputStreamReader(process.getInputStream()));

@@ -269,6 +269,17 @@ export async function setCPUSpeed(
           message: res.message || 'Failed to apply CPU frequency (root required).',
         };
       }
+      let updatedClusters = current.clusterLines;
+      try {
+        const postInfo = JSON.parse(window.AndroidCPU!.getCPUInfo()) as {
+          clusterLines?: string[];
+        };
+        if (Array.isArray(postInfo.clusterLines) && postInfo.clusterLines.length > 0) {
+          updatedClusters = postInfo.clusterLines;
+        }
+      } catch {
+        // keep existing cluster lines
+      }
       const nextNativeState: CPUInfoState = {
         ...current,
         currMinFrequency: clampedMin,
@@ -283,6 +294,7 @@ export async function setCPUSpeed(
           current.maxFrequency,
           clampedMax
         ),
+        clusterLines: updatedClusters,
       };
       return {
         success: true,
