@@ -1,20 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Cpu,
-  Moon,
-  Sun,
   MoreVertical,
+  Save,
+  Sun,
+  Moon,
   RefreshCw,
-  Check,
-  Info,
   Share2,
   MessageSquare,
+  Info,
+  Cpu,
 } from 'lucide-react';
-import {
-  CPUInfoState,
-  calcFrequency,
-  formatKHz,
-} from './models/cpuInfo';
+import { CPUInfoState, calcFrequency } from './models/cpuInfo';
 import {
   DEVICE_PROFILES,
   appSettings,
@@ -41,13 +37,11 @@ export function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = appSettings.getSavedTheme();
     if (saved) return saved === 'dark';
-    return (
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-color-scheme: dark)').matches
-    );
+    return true;
   });
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showProfilePicker, setShowProfilePicker] = useState(false);
   const [showFirstLaunch, setShowFirstLaunch] = useState(false);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
@@ -117,13 +111,11 @@ export function App() {
   const selectedMaxFreq = cpuInfo ? calcFrequency(cpuInfo, maxPercentage) : null;
 
   const handleChangeMinSlider = (nextPct: number) => {
-    const clamped = Math.min(nextPct, maxPercentage);
-    setMinPercentage(clamped);
+    setMinPercentage(Math.min(nextPct, maxPercentage));
   };
 
   const handleChangeMaxSlider = (nextPct: number) => {
-    const clamped = Math.max(nextPct, minPercentage);
-    setMaxPercentage(clamped);
+    setMaxPercentage(Math.max(nextPct, minPercentage));
   };
 
   const handleUpdateSpeed = async () => {
@@ -171,248 +163,212 @@ export function App() {
   const isUnavailable =
     !cpuInfo || cpuInfo.minFrequency == null || cpuInfo.maxFrequency == null;
 
-  const hasUnsavedChanges =
-    !isUnavailable &&
-    (selectedMinFreq !== cpuInfo?.currMinFrequency ||
-      selectedMaxFreq !== cpuInfo?.currMaxFrequency);
-
   return (
-    <div className="min-h-screen flex flex-col bg-[#fafafa] dark:bg-[#121212] text-neutral-900 dark:text-neutral-100 transition-colors">
-      {/* Material AppBar */}
-      <header className="sticky top-0 z-30 bg-[#008577] dark:bg-[#1f1f1f] text-white shadow-md">
-        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <img
-              src="./ic_launcher_round.png"
-              alt="CPUSpeed"
-              className="w-7 h-7 rounded-full"
-            />
-            <h1 className="text-lg font-medium tracking-wide">CPUSpeed</h1>
-          </div>
+    <div className="min-h-screen flex flex-col bg-[#fafafa] dark:bg-[#303030] text-neutral-900 dark:text-neutral-100 transition-colors">
+      {/* Minimal AppBar matching screenshot 1 */}
+      <header className="sticky top-0 z-30 bg-[#008577] dark:bg-[#212121] text-white shadow-md">
+        <div className="w-full px-5 h-14 flex items-center justify-between">
+          <h1 className="text-[20px] font-medium tracking-wide">CPUSpeed</h1>
 
-          <div className="flex items-center gap-1">
+          <div className="relative" ref={menuRef}>
             <button
               type="button"
-              onClick={() => setDarkMode((prev) => !prev)}
-              aria-label="Toggle dark theme"
-              className="p-2 rounded-full hover:bg-white/15 transition-colors cursor-pointer"
-              title={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="More options"
+              className="p-2 -mr-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer"
             >
-              {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+              <MoreVertical className="w-5 h-5" />
             </button>
 
-            <div className="relative" ref={menuRef}>
-              <button
-                type="button"
-                onClick={() => setMenuOpen((prev) => !prev)}
-                aria-label="More options"
-                className="p-2 rounded-full hover:bg-white/15 transition-colors cursor-pointer"
-              >
-                <MoreVertical className="w-5 h-5" />
-              </button>
-
-              {menuOpen && (
-                <div className="absolute right-0 mt-1 w-44 rounded bg-white dark:bg-[#2b2b2b] text-neutral-800 dark:text-neutral-100 shadow-lg py-1 z-40 border border-neutral-200 dark:border-neutral-700">
-                  <button
-                    type="button"
-                    onClick={handleShare}
-                    className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-neutral-700/60 cursor-pointer"
-                  >
-                    <Share2 className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
-                    Share
-                  </button>
+            {menuOpen && (
+              <div className="absolute right-0 mt-1 w-48 rounded bg-white dark:bg-[#424242] text-neutral-800 dark:text-neutral-100 shadow-xl py-1 z-40">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setDarkMode((prev) => !prev);
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  {darkMode ? (
+                    <Sun className="w-4 h-4 text-neutral-400" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-neutral-500" />
+                  )}
+                  {darkMode ? 'Light Theme' : 'Dark Theme'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    loadCPUInfo(
+                      isAndroidNative() ? undefined : cpuInfo?.deviceProfile
+                    );
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
+                  Refresh
+                </button>
+                {!isAndroidNative() && (
                   <button
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
-                      setShowFeedback(true);
+                      setShowProfilePicker(true);
                     }}
-                    className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-neutral-700/60 cursor-pointer"
+                    className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-white/10 cursor-pointer"
                   >
-                    <MessageSquare className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
-                    Feedback
+                    <Cpu className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
+                    Device Profile
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setShowAbout(true);
-                    }}
-                    className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-neutral-700/60 cursor-pointer"
-                  >
-                    <Info className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
-                    About
-                  </button>
-                </div>
-              )}
-            </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
+                  Share
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setShowFeedback(true);
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <MessageSquare className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
+                  Feedback
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setShowAbout(true);
+                  }}
+                  className="w-full px-4 py-2.5 text-left text-sm flex items-center gap-3 hover:bg-neutral-100 dark:hover:bg-white/10 cursor-pointer"
+                >
+                  <Info className="w-4 h-4 text-neutral-500 dark:text-neutral-400" />
+                  About
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 w-full max-w-xl mx-auto px-4 py-5 space-y-4">
-        {/* Device Info / Simulation notice & Device selector */}
-        <div className="rounded-lg bg-white dark:bg-[#1e1e1e] shadow-sm border border-neutral-200/80 dark:border-neutral-800 p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-medium text-neutral-700 dark:text-neutral-200">
-              <Cpu className="w-4 h-4 text-[#008577] dark:text-[#03dac6]" />
-              <span>
-                {isAndroidNative()
-                  ? 'Android CPU Governor Sysfs'
-                  : 'Device Profile (Simulated Root Sysfs)'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                loadCPUInfo(isAndroidNative() ? undefined : cpuInfo?.deviceProfile)
-              }
-              className="inline-flex items-center gap-1 text-xs font-medium text-[#008577] dark:text-[#03dac6] hover:underline cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" /> Refresh
-            </button>
+      {/* Centered Body matching screenshot 1 */}
+      <main className="flex-1 w-full max-w-md mx-auto px-5 pb-24 flex flex-col items-center justify-center">
+        {loading ? (
+          <div className="text-sm text-neutral-500 dark:text-neutral-300">
+            Loading CPU info...
           </div>
-
-          {!isAndroidNative() && (
-            <select
-              value={cpuInfo?.deviceProfile ?? 'sd865'}
-              onChange={(e) => loadCPUInfo(e.target.value)}
-              aria-label="Select simulated Android device profile"
-              className="w-full rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-[#262626] px-3 py-2 text-sm text-neutral-800 dark:text-neutral-100 focus:outline-none focus:border-[#008577] dark:focus:border-[#03dac6]"
-            >
-              {DEVICE_PROFILES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">
-            {isAndroidNative() ? (
-              <>
-                Reading &amp; writing{' '}
-                <code>/sys/devices/system/cpu/cpu0/cpufreq</code> via root (
-                <strong className="text-neutral-700 dark:text-neutral-200">
-                  {cpuInfo?.logicalCores ?? '...'}
-                </strong>{' '}
-                CPU cores detected).
-              </>
-            ) : (
-              <>
-                Web runtime cannot write to Android kernel files (
-                <code>/sys/devices/system/cpu/cpu0/cpufreq</code>). Browser
-                reports{' '}
-                <strong className="text-neutral-700 dark:text-neutral-200">
-                  {cpuInfo?.logicalCores ?? '...'}
-                </strong>{' '}
-                logical CPU cores; frequency changes are persisted locally.
-              </>
-            )}
-          </p>
-        </div>
-
-        {/* Current CPU Info Card */}
-        <section className="rounded-lg bg-white dark:bg-[#1e1e1e] shadow-sm border border-neutral-200/80 dark:border-neutral-800 p-5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 mb-3">
-            Current CPU Frequency
-          </h2>
-
-          {loading ? (
-            <div className="py-6 text-center text-sm text-neutral-500 dark:text-neutral-400">
-              Loading CPU info...
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-4">
-              <div className="rounded bg-neutral-50 dark:bg-[#262626] p-3.5">
-                <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Min (min_curr)
-                </div>
-                <div className="mt-1 text-lg font-semibold tabular-nums">
-                  {formatKHz(cpuInfo?.currMinFrequency ?? null)}
-                </div>
-                <div className="mt-1 text-xs text-neutral-400 dark:text-neutral-500">
-                  HW Min: {formatKHz(cpuInfo?.minFrequency ?? null)}
-                </div>
-              </div>
-
-              <div className="rounded bg-neutral-50 dark:bg-[#262626] p-3.5">
-                <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Max (max_curr)
-                </div>
-                <div className="mt-1 text-lg font-semibold tabular-nums">
-                  {formatKHz(cpuInfo?.currMaxFrequency ?? null)}
-                </div>
-                <div className="mt-1 text-xs text-neutral-400 dark:text-neutral-500">
-                  HW Max: {formatKHz(cpuInfo?.maxFrequency ?? null)}
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Frequency Sliders Card (SliderRow) */}
-        <section className="rounded-lg bg-white dark:bg-[#1e1e1e] shadow-sm border border-neutral-200/80 dark:border-neutral-800 p-5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 mb-2">
-            Set Frequency Range
-          </h2>
-
-          <div className="divide-y divide-neutral-200/70 dark:divide-neutral-800">
-            <SliderRow
-              label="Min"
-              percentage={minPercentage}
-              frequency={selectedMinFreq}
-              disabled={isUnavailable || loading}
-              onChange={handleChangeMinSlider}
-            />
+        ) : (
+          <div className="w-full space-y-5">
+            {/* Max first, then Min — matching screenshot 1 */}
             <SliderRow
               label="Max"
               percentage={maxPercentage}
               frequency={selectedMaxFreq}
-              disabled={isUnavailable || loading}
+              disabled={isUnavailable}
               onChange={handleChangeMaxSlider}
             />
-          </div>
 
-          <div className="mt-5 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                if (!cpuInfo) return;
-                setMinPercentage(cpuInfo.minPercentage);
-                setMaxPercentage(cpuInfo.maxPercentage);
-              }}
-              disabled={!hasUnsavedChanges || isUnavailable}
-              className="px-4 py-2 rounded text-sm font-medium uppercase tracking-wide text-neutral-600 dark:text-neutral-300 hover:bg-neutral-500/10 disabled:opacity-40 transition-colors cursor-pointer disabled:cursor-not-allowed"
-            >
-              Reset
-            </button>
-            <button
-              type="button"
-              onClick={handleUpdateSpeed}
-              disabled={isUnavailable || loading || applying}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded shadow-sm text-sm font-medium uppercase tracking-wide bg-[#008577] hover:bg-[#006e63] dark:bg-[#03dac6] dark:hover:bg-[#00c4b4] text-white dark:text-black disabled:opacity-40 transition-colors cursor-pointer disabled:cursor-not-allowed"
-            >
-              <Check className="w-4 h-4" />
-              {applying ? 'Applying...' : 'Apply'}
-            </button>
+            <SliderRow
+              label="Min"
+              percentage={minPercentage}
+              frequency={selectedMinFreq}
+              disabled={isUnavailable}
+              onChange={handleChangeMinSlider}
+            />
+
+            {/* Centered cluster frequency summary matching screenshot 1 */}
+            <div className="pt-2 text-center space-y-0.5 text-[15px] leading-snug text-neutral-700 dark:text-neutral-200 tabular-nums">
+              {cpuInfo && cpuInfo.clusterLines.length > 0 ? (
+                cpuInfo.clusterLines.map((line, idx) => (
+                  <div key={`${line}-${idx}`}>{line}</div>
+                ))
+              ) : (
+                <div>
+                  {cpuInfo?.logicalCores ?? 8} cores (Unknown frequency)
+                </div>
+              )}
+            </div>
           </div>
-        </section>
+        )}
       </main>
+
+      {/* Bottom Centered Pink Save FAB matching screenshot 1 */}
+      <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30">
+        <button
+          type="button"
+          onClick={handleUpdateSpeed}
+          disabled={isUnavailable || loading || applying}
+          aria-label="Save CPU speed"
+          title="Save CPU speed"
+          className="w-14 h-14 rounded-full bg-[#e91e63] hover:bg-[#d81b60] active:scale-95 text-white shadow-[0_6px_16px_rgba(0,0,0,0.45)] flex items-center justify-center disabled:opacity-45 transition-all cursor-pointer disabled:cursor-not-allowed"
+        >
+          <Save className="w-6 h-6" />
+        </button>
+      </div>
 
       {/* Material SnackBar */}
       {snackbar && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md">
+        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md">
           <div className="flex items-center justify-between gap-4 rounded bg-[#323232] text-white px-4 py-3 text-sm shadow-lg">
             <span>{snackbar}</span>
             <button
               type="button"
               onClick={() => setSnackbar(null)}
-              className="text-xs font-semibold uppercase tracking-wide text-[#03dac6] hover:opacity-80 cursor-pointer shrink-0"
+              className="text-xs font-semibold uppercase tracking-wide text-[#e91e63] hover:opacity-80 cursor-pointer shrink-0"
             >
               Dismiss
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Simulated Device Profile Modal (web mode only) */}
+      {showProfilePicker && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          onClick={() => setShowProfilePicker(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded bg-white dark:bg-[#2b2b2b] text-neutral-900 dark:text-neutral-100 shadow-2xl p-5 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-base font-medium">Simulated Device Profile</h2>
+            <div className="space-y-1.5">
+              {DEVICE_PROFILES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setShowProfilePicker(false);
+                    loadCPUInfo(p.id);
+                  }}
+                  className={`w-full text-left px-3 py-2.5 rounded text-sm transition-colors cursor-pointer ${
+                    cpuInfo?.deviceProfile === p.id
+                      ? 'bg-[#e91e63]/15 text-[#e91e63] font-medium'
+                      : 'hover:bg-neutral-100 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setShowProfilePicker(false)}
+                className="px-4 py-1.5 text-sm font-medium uppercase text-[#e91e63] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

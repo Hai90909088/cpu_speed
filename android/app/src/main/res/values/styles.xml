@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.CPUSpeed" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:colorPrimary">@color/colorPrimary</item>
-        <item name="android:colorPrimaryDark">@color/colorPrimaryDark</item>
-        <item name="android:colorAccent">@color/colorAccent</item>
-        <item name="android:statusBarColor">@color/colorPrimaryDark</item>
+    <style name="Theme.CPUSpeed" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#212121</item>
+        <item name="android:colorPrimaryDark">#181818</item>
+        <item name="android:colorAccent">#E91E63</item>
+        <item name="android:statusBarColor">#181818</item>
+        <item name="android:windowBackground">#303030</item>
     </style>
 </resources>

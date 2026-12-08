@@ -1,9 +1,9 @@
-import { CPUInfoState, calcCurrentPercent } from '../models/cpuInfo';
+import { CPUInfoState, calcCurrentPercent, formatGHzCluster } from '../models/cpuInfo';
 
 const FIRST_LAUNCH_KEY = 'cpuspeed:firstlaunch';
 const WHATS_NEW_KEY = 'cpuspeed:1.0.9';
 const THEME_KEY = 'cpuspeed:theme';
-const CPU_STATE_KEY = 'cpuspeed:simulated_state';
+const CPU_STATE_KEY = 'cpuspeed:simulated_state_v2';
 
 export interface DeviceProfile {
   id: string;
@@ -12,9 +12,23 @@ export interface DeviceProfile {
   maxFrequency: number | null;
   defaultCurrMin: number | null;
   defaultCurrMax: number | null;
+  clusters: Array<{ count: number; freqKHz: number }>;
 }
 
 export const DEVICE_PROFILES: DeviceProfile[] = [
+  {
+    id: 'sd8g2',
+    label: 'Snapdragon 8 Gen 2 (Rooted Android)',
+    minFrequency: 307200,
+    maxFrequency: 3187200,
+    defaultCurrMin: 3187200,
+    defaultCurrMax: 3187200,
+    clusters: [
+      { count: 3, freqKHz: 2020000 },
+      { count: 4, freqKHz: 2800000 },
+      { count: 1, freqKHz: 3190000 },
+    ],
+  },
   {
     id: 'sd865',
     label: 'Snapdragon 865 (Rooted Android)',
@@ -22,14 +36,11 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     maxFrequency: 2841600,
     defaultCurrMin: 300000,
     defaultCurrMax: 2419200,
-  },
-  {
-    id: 'sd730g',
-    label: 'Snapdragon 730G (Rooted Android)',
-    minFrequency: 300000,
-    maxFrequency: 2208000,
-    defaultCurrMin: 576000,
-    defaultCurrMax: 1804800,
+    clusters: [
+      { count: 4, freqKHz: 1800000 },
+      { count: 3, freqKHz: 2420000 },
+      { count: 1, freqKHz: 2840000 },
+    ],
   },
   {
     id: 'helio_g90t',
@@ -38,6 +49,10 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     maxFrequency: 2050000,
     defaultCurrMin: 500000,
     defaultCurrMax: 2050000,
+    clusters: [
+      { count: 6, freqKHz: 2000000 },
+      { count: 2, freqKHz: 2050000 },
+    ],
   },
   {
     id: 'unknown',
@@ -46,6 +61,7 @@ export const DEVICE_PROFILES: DeviceProfile[] = [
     maxFrequency: null,
     defaultCurrMin: null,
     defaultCurrMax: null,
+    clusters: [],
   },
 ];
 
@@ -61,7 +77,7 @@ export const appSettings = {
     try {
       localStorage.setItem(FIRST_LAUNCH_KEY, 'false');
     } catch {
-      // ignore storage failure
+      // ignore
     }
   },
   shouldShowWhatsNew(): boolean {
@@ -75,7 +91,7 @@ export const appSettings = {
     try {
       localStorage.setItem(WHATS_NEW_KEY, 'false');
     } catch {
-      // ignore storage failure
+      // ignore
     }
   },
   getSavedTheme(): 'light' | 'dark' | null {
@@ -90,7 +106,7 @@ export const appSettings = {
     try {
       localStorage.setItem(THEME_KEY, theme);
     } catch {
-      // ignore storage failure
+      // ignore
     }
   },
 };
@@ -111,6 +127,21 @@ export function isAndroidNative(): boolean {
   return typeof window !== 'undefined' && typeof window.AndroidCPU !== 'undefined';
 }
 
+function buildSimulatedClusterLines(
+  profile: DeviceProfile,
+  currMin: number | null,
+  currMax: number | null
+): string[] {
+  if (profile.clusters.length === 0) return [];
+  return profile.clusters.map((c) => {
+    const capped =
+      currMax != null && currMin != null
+        ? Math.min(currMax, Math.max(currMin, c.freqKHz))
+        : c.freqKHz;
+    return formatGHzCluster(c.count, capped);
+  });
+}
+
 export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
   const logicalCores =
     typeof navigator !== 'undefined' && navigator.hardwareConcurrency
@@ -126,6 +157,7 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
         currMinFrequency: number | null;
         currMaxFrequency: number | null;
         cores?: number;
+        clusterLines?: string[];
       };
       return {
         minFrequency: parsed.minFrequency,
@@ -144,9 +176,10 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
         ),
         logicalCores: parsed.cores ?? logicalCores,
         deviceProfile: 'android_native',
+        clusterLines: Array.isArray(parsed.clusterLines) ? parsed.clusterLines : [],
       };
     } catch {
-      // fall through to unavailable state if native bridge returns invalid JSON
+      // fallback
     }
   }
 
@@ -160,11 +193,11 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
       };
     }
   } catch {
-    // fallback to profile
+    // fallback
   }
 
   const profile =
-    DEVICE_PROFILES.find((p) => p.id === (profileId ?? 'sd865')) ?? DEVICE_PROFILES[0];
+    DEVICE_PROFILES.find((p) => p.id === (profileId ?? 'sd8g2')) ?? DEVICE_PROFILES[0];
 
   const state: CPUInfoState = {
     minFrequency: profile.minFrequency,
@@ -183,12 +216,17 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
     ),
     logicalCores,
     deviceProfile: profile.id,
+    clusterLines: buildSimulatedClusterLines(
+      profile,
+      profile.defaultCurrMin,
+      profile.defaultCurrMax
+    ),
   };
 
   try {
     localStorage.setItem(CPU_STATE_KEY, JSON.stringify(state));
   } catch {
-    // ignore storage failure
+    // ignore
   }
 
   return state;
@@ -227,6 +265,12 @@ export async function setCPUSpeed(
           message: res.message || 'Failed to apply CPU frequency (root required).',
         };
       }
+      const refreshed = await getCPUInfo();
+      return {
+        success: true,
+        state: refreshed,
+        message: `Applied CPU speed: ${clampedMin} - ${clampedMax} KHz`,
+      };
     } catch {
       return {
         success: false,
@@ -235,6 +279,9 @@ export async function setCPUSpeed(
       };
     }
   }
+
+  const profile =
+    DEVICE_PROFILES.find((p) => p.id === current.deviceProfile) ?? DEVICE_PROFILES[0];
 
   const nextState: CPUInfoState = {
     ...current,
@@ -250,19 +297,18 @@ export async function setCPUSpeed(
       current.maxFrequency,
       clampedMax
     ),
+    clusterLines: buildSimulatedClusterLines(profile, clampedMin, clampedMax),
   };
 
   try {
     localStorage.setItem(CPU_STATE_KEY, JSON.stringify(nextState));
   } catch {
-    // ignore storage failure
+    // ignore
   }
 
   return {
     success: true,
     state: nextState,
-    message: isAndroidNative()
-      ? `Applied CPU speed: ${clampedMin.toLocaleString()} - ${clampedMax.toLocaleString()} KHz`
-      : `Updated CPU speed: ${clampedMin.toLocaleString()} - ${clampedMax.toLocaleString()} KHz (simulated)`,
+    message: `Updated CPU speed: ${clampedMin} - ${clampedMax} KHz`,
   };
 }

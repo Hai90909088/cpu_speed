@@ -115,7 +115,27 @@ public class MainActivity extends Activity {
                 obj.put("maxFrequency", maxFreq != null ? maxFreq : JSONObject.NULL);
                 obj.put("currMinFrequency", currMin != null ? currMin : JSONObject.NULL);
                 obj.put("currMaxFrequency", currMax != null ? currMax : JSONObject.NULL);
-                obj.put("cores", Runtime.getRuntime().availableProcessors());
+                int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+                obj.put("cores", cores);
+
+                org.json.JSONArray clusterArray = new org.json.JSONArray();
+                java.util.LinkedHashMap<Integer, Integer> counts = new java.util.LinkedHashMap<>();
+                for (int i = 0; i < cores; i++) {
+                    String coreDir = "/sys/devices/system/cpu/cpu" + i + "/cpufreq/";
+                    Integer freq = readFreq(coreDir + "cpuinfo_max_freq");
+                    if (freq == null) {
+                        freq = readFreq(coreDir + "scaling_cur_freq");
+                    }
+                    if (freq != null) {
+                        Integer c = counts.get(freq);
+                        counts.put(freq, c == null ? 1 : c + 1);
+                    }
+                }
+                for (java.util.Map.Entry<Integer, Integer> entry : counts.entrySet()) {
+                    String ghz = String.format(java.util.Locale.GERMAN, "%.2f", entry.getKey() / 1_000_000.0);
+                    clusterArray.put(entry.getValue() + " x " + ghz + " GHz");
+                }
+                obj.put("clusterLines", clusterArray);
             } catch (Exception e) {
                 try {
                     obj.put("minFrequency", JSONObject.NULL);
@@ -123,6 +143,7 @@ public class MainActivity extends Activity {
                     obj.put("currMinFrequency", JSONObject.NULL);
                     obj.put("currMaxFrequency", JSONObject.NULL);
                     obj.put("cores", Runtime.getRuntime().availableProcessors());
+                    obj.put("clusterLines", new org.json.JSONArray());
                 } catch (Exception ignored) {
                 }
             }

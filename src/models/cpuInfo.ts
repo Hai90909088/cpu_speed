@@ -7,6 +7,7 @@ export interface CPUInfoState {
   maxPercentage: number;
   logicalCores: number;
   deviceProfile: string;
+  clusterLines: string[];
 }
 
 export function diffFrequency(info: Pick<CPUInfoState, 'minFrequency' | 'maxFrequency'>): number {
@@ -39,5 +40,10 @@ export function calcCurrentPercent(
 
 export function formatKHz(freq: number | null): string {
   if (freq == null || Number.isNaN(freq)) return 'Unknown';
-  return `${freq.toLocaleString()} KHz`;
+  return `${freq} KHz`;
+}
+
+export function formatGHzCluster(count: number, freqKHz: number): string {
+  const ghz = (freqKHz / 1_000_000).toFixed(2).replace('.', ',');
+  return `${count} x ${ghz} GHz`;
 }
