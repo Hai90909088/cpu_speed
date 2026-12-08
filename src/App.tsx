@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Save, Check } from 'lucide-react';
+import { Save, Check, MoreVertical, Cpu, RefreshCw } from 'lucide-react';
 import { CPUInfoState, calcFrequency } from './models/cpuInfo';
 import {
   getCPUInfo,
+  scanCPUCores,
   setCPUSpeed,
 } from './services/cpuService';
 import { SliderRow } from './components/SliderRow';
@@ -15,22 +16,42 @@ export function App() {
   const [applying, setApplying] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
 
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [showScanModal, setShowScanModal] = useState(false);
+  const [scanning, setScanning] = useState(false);
+
+  const minPctRef = useRef(0);
+  const maxPctRef = useRef(1);
   const applyingRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     document.documentElement.classList.add('dark');
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
     return () => {
+      document.removeEventListener('mousedown', handleOutside);
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
   }, []);
+
+  const syncSliders = (minPct: number, maxPct: number) => {
+    minPctRef.current = minPct;
+    maxPctRef.current = maxPct;
+    setMinPercentage(minPct);
+    setMaxPercentage(maxPct);
+  };
 
   const loadCPUInfo = async () => {
     setLoading(true);
     const info = await getCPUInfo();
     setCpuInfo(info);
-    setMinPercentage(info.minPercentage);
-    setMaxPercentage(info.maxPercentage);
+    syncSliders(info.minPercentage, info.maxPercentage);
     setLoading(false);
   };
 
@@ -38,21 +59,43 @@ export function App() {
     loadCPUInfo();
   }, []);
 
+  const handleScanCores = async () => {
+    setMenuOpen(false);
+    setShowScanModal(true);
+    setScanning(true);
+    try {
+      const info = await scanCPUCores();
+      setCpuInfo(info);
+      syncSliders(info.minPercentage, info.maxPercentage);
+    } finally {
+      setScanning(false);
+    }
+  };
+
   const selectedMinFreq = cpuInfo ? calcFrequency(cpuInfo, minPercentage) : null;
   const selectedMaxFreq = cpuInfo ? calcFrequency(cpuInfo, maxPercentage) : null;
 
+  // Coupled sliders: pushing Min above Max drags Max up; pulling Max below Min drags Min down
   const handleChangeMinSlider = (nextPct: number) => {
-    setMinPercentage((prev) => {
-      const clamped = Math.min(nextPct, maxPercentage);
-      return Number.isFinite(clamped) ? clamped : prev;
-    });
+    if (!Number.isFinite(nextPct)) return;
+    const clamped = Math.min(1, Math.max(0, nextPct));
+    minPctRef.current = clamped;
+    setMinPercentage(clamped);
+    if (clamped > maxPctRef.current) {
+      maxPctRef.current = clamped;
+      setMaxPercentage(clamped);
+    }
   };
 
   const handleChangeMaxSlider = (nextPct: number) => {
-    setMaxPercentage((prev) => {
-      const clamped = Math.max(nextPct, minPercentage);
-      return Number.isFinite(clamped) ? clamped : prev;
-    });
+    if (!Number.isFinite(nextPct)) return;
+    const clamped = Math.min(1, Math.max(0, nextPct));
+    maxPctRef.current = clamped;
+    setMaxPercentage(clamped);
+    if (clamped < minPctRef.current) {
+      minPctRef.current = clamped;
+      setMinPercentage(clamped);
+    }
   };
 
   const handleUpdateSpeed = async () => {
@@ -80,10 +123,34 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#303030] text-neutral-100">
-      {/* Clean AppBar without overflow menu */}
+      {/* AppBar with 3-dot menu on top-right */}
       <header className="sticky top-0 z-30 bg-[#212121] text-white shadow-md">
-        <div className="w-full px-5 h-14 flex items-center">
+        <div className="w-full px-5 h-14 flex items-center justify-between">
           <h1 className="text-[20px] font-medium tracking-wide">CPUSpeed</h1>
+
+          <div className="relative" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label="Menu"
+              className="p-2 -mr-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer touch-manipulation"
+            >
+              <MoreVertical className="w-5 h-5" />
+            </button>
+
+            {menuOpen && (
+              <div className="absolute right-0 mt-1 w-56 rounded bg-[#424242] text-neutral-100 shadow-xl py-1 z-40">
+                <button
+                  type="button"
+                  onClick={handleScanCores}
+                  className="w-full px-4 py-3 text-left text-sm flex items-center gap-3 hover:bg-white/10 cursor-pointer touch-manipulation"
+                >
+                  <Cpu className="w-4 h-4 text-[#29b6f6]" />
+                  Tự tìm các nhân CPU
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -134,7 +201,7 @@ export function App() {
         )}
       </main>
 
-      {/* Raised & Slightly Enlarged Pink Save FAB */}
+      {/* Raised & Enlarged Pink Save FAB */}
       <div className="fixed bottom-12 left-1/2 -translate-x-1/2 z-30">
         <button
           type="button"
@@ -151,6 +218,84 @@ export function App() {
           )}
         </button>
       </div>
+
+      {/* Auto-detect CPU Cores Modal */}
+      {showScanModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setShowScanModal(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-lg bg-[#2b2b2b] text-neutral-100 shadow-2xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu className="w-5 h-5 text-[#29b6f6]" />
+                <h2 className="text-base font-medium">Nhân CPU đã tìm thấy</h2>
+              </div>
+              <span className="text-xs text-neutral-400">
+                {cpuInfo?.logicalCores ?? 0} nhân
+              </span>
+            </div>
+
+            {scanning ? (
+              <div className="py-6 text-center text-sm text-neutral-300">
+                Đang quét các cụm nhân CPU...
+              </div>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {cpuInfo?.policies && cpuInfo.policies.length > 0 ? (
+                  cpuInfo.policies.map((p) => (
+                    <div
+                      key={p.name}
+                      className="rounded bg-[#1f1f1f] border border-neutral-700/60 px-3 py-2.5 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between font-medium text-neutral-100">
+                        <span>{p.name}</span>
+                        <span className="text-[#29b6f6]">
+                          CPU {p.cpus || '?'}
+                        </span>
+                      </div>
+                      <div className="text-neutral-400 tabular-nums">
+                        Dải: {p.minFreq ?? '?'} - {p.maxFreq ?? '?'} KHz
+                      </div>
+                      <div className="text-neutral-300 tabular-nums">
+                        Hiện tại: {p.currMin ?? '?'} - {p.currMax ?? '?'} KHz
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="rounded bg-[#1f1f1f] px-3 py-3 text-xs text-neutral-300 space-y-1">
+                    <div>Tổng số nhân: {cpuInfo?.logicalCores ?? 0}</div>
+                    {cpuInfo?.clusterLines?.map((line, i) => (
+                      <div key={i}>{line}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleScanCores}
+                disabled={scanning}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium uppercase text-[#29b6f6] hover:bg-white/5 rounded cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Quét lại
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowScanModal(false)}
+                className="px-4 py-1.5 text-xs font-medium uppercase text-[#e91e63] hover:bg-white/5 rounded cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

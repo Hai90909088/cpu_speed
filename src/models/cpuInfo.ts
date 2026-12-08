@@ -1,3 +1,13 @@
+export interface PolicyDetail {
+  name: string;
+  path: string;
+  cpus: string;
+  minFreq: number | null;
+  maxFreq: number | null;
+  currMin: number | null;
+  currMax: number | null;
+}
+
 export interface CPUInfoState {
   minFrequency: number | null;
   maxFrequency: number | null;
@@ -9,6 +19,7 @@ export interface CPUInfoState {
   deviceProfile: string;
   clusterLines: string[];
   availableFrequencies?: number[];
+  policies?: PolicyDetail[];
 }
 
 export function diffFrequency(info: Pick<CPUInfoState, 'minFrequency' | 'maxFrequency'>): number {

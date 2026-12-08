@@ -1,4 +1,4 @@
-import { CPUInfoState, calcCurrentPercent, formatGHzCluster } from '../models/cpuInfo';
+import { CPUInfoState, PolicyDetail, calcCurrentPercent, formatGHzCluster } from '../models/cpuInfo';
 
 const FIRST_LAUNCH_KEY = 'cpuspeed:firstlaunch';
 const WHATS_NEW_KEY = 'cpuspeed:1.0.9';
@@ -113,6 +113,7 @@ export const appSettings = {
 
 interface AndroidCPUBridge {
   getCPUInfo: () => string;
+  scanCPUCores?: () => string;
   setSpeed: (minFreq: number, maxFreq: number) => string;
   shareApp?: (text: string) => void;
 }
@@ -142,6 +143,86 @@ function buildSimulatedClusterLines(
   });
 }
 
+function parseNativePayload(raw: string, fallbackCores: number): CPUInfoState {
+  const parsed = JSON.parse(raw) as {
+    minFrequency: number | null;
+    maxFrequency: number | null;
+    currMinFrequency: number | null;
+    currMaxFrequency: number | null;
+    cores?: number;
+    clusterLines?: string[];
+    availableFrequencies?: number[];
+    policies?: PolicyDetail[];
+  };
+  return {
+    minFrequency: parsed.minFrequency,
+    maxFrequency: parsed.maxFrequency,
+    currMinFrequency: parsed.currMinFrequency,
+    currMaxFrequency: parsed.currMaxFrequency,
+    minPercentage: calcCurrentPercent(
+      parsed.minFrequency,
+      parsed.maxFrequency,
+      parsed.currMinFrequency
+    ),
+    maxPercentage: calcCurrentPercent(
+      parsed.minFrequency,
+      parsed.maxFrequency,
+      parsed.currMaxFrequency
+    ),
+    logicalCores: parsed.cores ?? fallbackCores,
+    deviceProfile: 'android_native',
+    clusterLines: Array.isArray(parsed.clusterLines) ? parsed.clusterLines : [],
+    availableFrequencies: Array.isArray(parsed.availableFrequencies)
+      ? parsed.availableFrequencies
+      : undefined,
+    policies: Array.isArray(parsed.policies) ? parsed.policies : undefined,
+  };
+}
+
+export async function scanCPUCores(): Promise<CPUInfoState> {
+  const logicalCores =
+    typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+      ? navigator.hardwareConcurrency
+      : 8;
+
+  if (isAndroidNative()) {
+    try {
+      const raw = window.AndroidCPU!.scanCPUCores
+        ? window.AndroidCPU!.scanCPUCores()
+        : window.AndroidCPU!.getCPUInfo();
+      return parseNativePayload(raw, logicalCores);
+    } catch {
+      // fall through
+    }
+  }
+
+  const info = await getCPUInfo();
+  const profile =
+    DEVICE_PROFILES.find((p) => p.id === info.deviceProfile) ?? DEVICE_PROFILES[0];
+  let coreOffset = 0;
+  const policies: PolicyDetail[] = profile.clusters.map((c) => {
+    const indices: number[] = [];
+    for (let i = 0; i < c.count; i++) {
+      indices.push(coreOffset + i);
+    }
+    const name = `policy${coreOffset}`;
+    coreOffset += c.count;
+    return {
+      name,
+      path: `/sys/devices/system/cpu/cpufreq/${name}`,
+      cpus: indices.join(' '),
+      minFreq: profile.minFrequency,
+      maxFreq: c.freqKHz,
+      currMin: info.currMinFrequency,
+      currMax: info.currMaxFrequency != null ? Math.min(c.freqKHz, info.currMaxFrequency) : c.freqKHz,
+    };
+  });
+  return {
+    ...info,
+    policies,
+  };
+}
+
 export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
   const logicalCores =
     typeof navigator !== 'undefined' && navigator.hardwareConcurrency
@@ -151,37 +232,7 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
   if (isAndroidNative() && !profileId) {
     try {
       const raw = window.AndroidCPU!.getCPUInfo();
-      const parsed = JSON.parse(raw) as {
-        minFrequency: number | null;
-        maxFrequency: number | null;
-        currMinFrequency: number | null;
-        currMaxFrequency: number | null;
-        cores?: number;
-        clusterLines?: string[];
-        availableFrequencies?: number[];
-      };
-      return {
-        minFrequency: parsed.minFrequency,
-        maxFrequency: parsed.maxFrequency,
-        currMinFrequency: parsed.currMinFrequency,
-        currMaxFrequency: parsed.currMaxFrequency,
-        minPercentage: calcCurrentPercent(
-          parsed.minFrequency,
-          parsed.maxFrequency,
-          parsed.currMinFrequency
-        ),
-        maxPercentage: calcCurrentPercent(
-          parsed.minFrequency,
-          parsed.maxFrequency,
-          parsed.currMaxFrequency
-        ),
-        logicalCores: parsed.cores ?? logicalCores,
-        deviceProfile: 'android_native',
-        clusterLines: Array.isArray(parsed.clusterLines) ? parsed.clusterLines : [],
-        availableFrequencies: Array.isArray(parsed.availableFrequencies)
-          ? parsed.availableFrequencies
-          : undefined,
-      };
+      return parseNativePayload(raw, logicalCores);
     } catch {
       // fallback
     }

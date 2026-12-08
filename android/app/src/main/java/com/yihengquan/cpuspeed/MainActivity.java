@@ -368,6 +368,66 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String scanCPUCores() {
+            JSONObject result = new JSONObject();
+            try {
+                // Force fresh discovery of all CPU policies and cores via root
+                String dump = runSuAndRead(
+                        "for d in /sys/devices/system/cpu/cpufreq/policy*; do " +
+                        "[ -d \"$d\" ] || continue; " +
+                        "echo \"POLICY:$(basename \"$d\")|$d\"; " +
+                        "echo \"CPUS:$(cat \"$d/related_cpus\" 2>/dev/null || cat \"$d/affected_cpus\" 2>/dev/null)\"; " +
+                        "echo \"MIN:$(cat \"$d/cpuinfo_min_freq\" 2>/dev/null)\"; " +
+                        "echo \"MAX:$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\"; " +
+                        "echo \"CMIN:$(cat \"$d/scaling_min_freq\" 2>/dev/null)\"; " +
+                        "echo \"CMAX:$(cat \"$d/scaling_max_freq\" 2>/dev/null)\"; " +
+                        "done"
+                );
+                JSONArray policiesArr = new JSONArray();
+                if (dump != null) {
+                    JSONObject currentObj = null;
+                    for (String rawLine : dump.split("\n")) {
+                        String line = rawLine.trim();
+                        if (line.startsWith("POLICY:")) {
+                            if (currentObj != null) policiesArr.put(currentObj);
+                            String[] parts = line.substring(7).split("\\|", 2);
+                            currentObj = new JSONObject();
+                            currentObj.put("name", parts[0]);
+                            currentObj.put("path", parts.length > 1 ? parts[1] : "");
+                        } else if (currentObj != null && line.startsWith("CPUS:")) {
+                            currentObj.put("cpus", line.substring(5).trim());
+                        } else if (currentObj != null && line.startsWith("MIN:")) {
+                            Integer v = parseIntSafe(line.substring(4));
+                            currentObj.put("minFreq", v != null ? v : JSONObject.NULL);
+                        } else if (currentObj != null && line.startsWith("MAX:")) {
+                            Integer v = parseIntSafe(line.substring(4));
+                            currentObj.put("maxFreq", v != null ? v : JSONObject.NULL);
+                        } else if (currentObj != null && line.startsWith("CMIN:")) {
+                            Integer v = parseIntSafe(line.substring(5));
+                            currentObj.put("currMin", v != null ? v : JSONObject.NULL);
+                        } else if (currentObj != null && line.startsWith("CMAX:")) {
+                            Integer v = parseIntSafe(line.substring(5));
+                            currentObj.put("currMax", v != null ? v : JSONObject.NULL);
+                        }
+                    }
+                    if (currentObj != null) policiesArr.put(currentObj);
+                }
+
+                // Refresh base CPUInfo too
+                JSONObject info = new JSONObject(getCPUInfo());
+                info.put("policies", policiesArr);
+                return info.toString();
+            } catch (Exception e) {
+                try {
+                    result = new JSONObject(getCPUInfo());
+                    result.put("policies", new JSONArray());
+                } catch (Exception ignored) {
+                }
+                return result.toString();
+            }
+        }
+
+        @JavascriptInterface
         public String setSpeed(int minFreq, int maxFreq) {
             JSONObject result = new JSONObject();
             Process process = null;
