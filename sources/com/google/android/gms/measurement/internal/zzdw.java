@@ -1,0 +1,163 @@
+package com.google.android.gms.measurement.internal;
+
+import android.content.Context;
+import androidx.recyclerview.widget.ItemTouchHelper;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/* JADX INFO: compiled from: com.google.android.gms:play-services-measurement-impl@@18.0.2 */
+/* JADX INFO: loaded from: classes.dex */
+public final class zzdw {
+    public static final zzdv<Integer> zzE;
+    public static final zzdv<Integer> zzF;
+    public static final zzdv<Integer> zzG;
+    public static final zzdv<Integer> zzH;
+    public static final zzdv<Long> zzI;
+    public static final zzdv<Boolean> zzJ;
+    public static final zzdv<String> zzK;
+    public static final zzdv<Long> zzL;
+    public static final zzdv<Integer> zzM;
+    public static final zzdv<Double> zzN;
+    public static final zzdv<Integer> zzO;
+    public static final zzdv<Integer> zzP;
+    public static final zzdv<Long> zzQ;
+    public static final zzdv<Boolean> zzR;
+    public static final zzdv<Boolean> zzS;
+    public static final zzdv<Boolean> zzT;
+    public static final zzdv<Boolean> zzU;
+    public static final zzdv<Boolean> zzV;
+    public static final zzdv<Boolean> zzW;
+    public static final zzdv<Boolean> zzX;
+    public static final zzdv<Boolean> zzY;
+    public static final zzdv<Boolean> zzZ;
+    public static final zzdv<Boolean> zzaA;
+    public static final zzdv<Boolean> zzaB;
+    public static final zzdv<Boolean> zzaa;
+    public static final zzdv<Boolean> zzab;
+    public static final zzdv<Boolean> zzac;
+    public static final zzdv<Boolean> zzad;
+    public static final zzdv<Boolean> zzae;
+    public static final zzdv<Boolean> zzaf;
+    public static final zzdv<Boolean> zzag;
+    public static final zzdv<Boolean> zzah;
+    public static final zzdv<Boolean> zzai;
+    public static final zzdv<Boolean> zzaj;
+    public static final zzdv<Boolean> zzak;
+    public static final zzdv<Boolean> zzal;
+    public static final zzdv<Boolean> zzam;
+    public static final zzdv<Boolean> zzan;
+    public static final zzdv<Boolean> zzao;
+    public static final zzdv<Boolean> zzap;
+    public static final zzdv<Boolean> zzaq;
+    public static final zzdv<Boolean> zzar;
+    public static final zzdv<Boolean> zzas;
+    public static final zzdv<Boolean> zzat;
+    public static final zzdv<Boolean> zzau;
+    public static final zzdv<Boolean> zzav;
+    public static final zzdv<Boolean> zzaw;
+    public static final zzdv<Boolean> zzax;
+    public static final zzdv<Boolean> zzay;
+    public static final zzdv<Integer> zzaz;
+    private static final List<zzdv<?>> zzaC = Collections.synchronizedList(new ArrayList());
+    private static final Set<zzdv<?>> zzaD = Collections.synchronizedSet(new HashSet());
+    public static final zzdv<Long> zza = zzb("measurement.ad_id_cache_time", 10000L, 10000L, zzau.zza);
+    public static final zzdv<Long> zzb = zzb("measurement.monitoring.sample_period_millis", 86400000L, 86400000L, zzbf.zza);
+    public static final zzdv<Long> zzc = zzb("measurement.config.cache_time", 86400000L, 3600000L, zzbq.zza);
+    public static final zzdv<String> zzd = zzb("measurement.config.url_scheme", "https", "https", zzcb.zza);
+    public static final zzdv<String> zze = zzb("measurement.config.url_authority", "app-measurement.com", "app-measurement.com", zzcm.zza);
+    public static final zzdv<Integer> zzf = zzb("measurement.upload.max_bundles", 100, 100, zzcx.zza);
+    public static final zzdv<Integer> zzg = zzb("measurement.upload.max_batch_size", 65536, 65536, zzdi.zza);
+    public static final zzdv<Integer> zzh = zzb("measurement.upload.max_bundle_size", 65536, 65536, zzdp.zza);
+    public static final zzdv<Integer> zzi = zzb("measurement.upload.max_events_per_bundle", 1000, 1000, zzdq.zza);
+    public static final zzdv<Integer> zzj = zzb("measurement.upload.max_events_per_day", 100000, 100000, zzdr.zza);
+    public static final zzdv<Integer> zzk = zzb("measurement.upload.max_error_events_per_day", 1000, 1000, zzav.zza);
+    public static final zzdv<Integer> zzl = zzb("measurement.upload.max_public_events_per_day", 50000, 50000, zzaw.zza);
+    public static final zzdv<Integer> zzm = zzb("measurement.upload.max_conversions_per_day", 10000, 10000, zzax.zza);
+    public static final zzdv<Integer> zzn = zzb("measurement.upload.max_realtime_events_per_day", 10, 10, zzay.zza);
+    public static final zzdv<Integer> zzo = zzb("measurement.store.max_stored_events_per_app", 100000, 100000, zzaz.zza);
+    public static final zzdv<String> zzp = zzb("measurement.upload.url", "https://app-measurement.com/a", "https://app-measurement.com/a", zzba.zza);
+    public static final zzdv<Long> zzq = zzb("measurement.upload.backoff_period", 43200000L, 43200000L, zzbb.zza);
+    public static final zzdv<Long> zzr = zzb("measurement.upload.window_interval", 3600000L, 3600000L, zzbc.zza);
+    public static final zzdv<Long> zzs = zzb("measurement.upload.interval", 3600000L, 3600000L, zzbd.zza);
+    public static final zzdv<Long> zzt = zzb("measurement.upload.realtime_upload_interval", 10000L, 10000L, zzbe.zza);
+    public static final zzdv<Long> zzu = zzb("measurement.upload.debug_upload_interval", 1000L, 1000L, zzbg.zza);
+    public static final zzdv<Long> zzv = zzb("measurement.upload.minimum_delay", 500L, 500L, zzbh.zza);
+    public static final zzdv<Long> zzw = zzb("measurement.alarm_manager.minimum_interval", 60000L, 60000L, zzbi.zza);
+    public static final zzdv<Long> zzx = zzb("measurement.upload.stale_data_deletion_interval", 86400000L, 86400000L, zzbj.zza);
+    public static final zzdv<Long> zzy = zzb("measurement.upload.refresh_blacklisted_config_interval", 604800000L, 604800000L, zzbk.zza);
+    public static final zzdv<Long> zzz = zzb("measurement.upload.initial_upload_delay_time", 15000L, 15000L, zzbl.zza);
+    public static final zzdv<Long> zzA = zzb("measurement.upload.retry_time", 1800000L, 1800000L, zzbm.zza);
+    public static final zzdv<Integer> zzB = zzb("measurement.upload.retry_count", 6, 6, zzbn.zza);
+    public static final zzdv<Long> zzC = zzb("measurement.upload.max_queue_time", 2419200000L, 2419200000L, zzbo.zza);
+    public static final zzdv<Integer> zzD = zzb("measurement.lifetimevalue.max_currency_tracked", 4, 4, zzbp.zza);
+
+    static {
+        Integer numValueOf = Integer.valueOf(ItemTouchHelper.Callback.DEFAULT_DRAG_ANIMATION_DURATION);
+        zzE = zzb("measurement.audience.filter_result_max_count", numValueOf, numValueOf, zzbr.zza);
+        zzF = zzb("measurement.upload.max_public_user_properties", 25, 25, null);
+        zzG = zzb("measurement.upload.max_event_name_cardinality", 500, 500, null);
+        zzH = zzb("measurement.upload.max_public_event_params", 25, 25, null);
+        zzI = zzb("measurement.service_client.idle_disconnect_millis", 5000L, 5000L, zzbs.zza);
+        zzJ = zzb("measurement.test.boolean_flag", false, false, zzbt.zza);
+        zzK = zzb("measurement.test.string_flag", "---", "---", zzbu.zza);
+        zzL = zzb("measurement.test.long_flag", -1L, -1L, zzbv.zza);
+        zzM = zzb("measurement.test.int_flag", -2, -2, zzbw.zza);
+        Double dValueOf = Double.valueOf(-3.0d);
+        zzN = zzb("measurement.test.double_flag", dValueOf, dValueOf, zzbx.zza);
+        zzO = zzb("measurement.experiment.max_ids", 50, 50, zzby.zza);
+        zzP = zzb("measurement.max_bundles_per_iteration", 100, 100, zzbz.zza);
+        zzQ = zzb("measurement.sdk.attribution.cache.ttl", 604800000L, 604800000L, zzca.zza);
+        zzR = zzb("measurement.validation.internal_limits_internal_event_params", false, false, zzcc.zza);
+        zzS = zzb("measurement.collection.firebase_global_collection_flag_enabled", true, true, zzcd.zza);
+        zzT = zzb("measurement.collection.redundant_engagement_removal_enabled", false, false, zzce.zza);
+        zzU = zzb("measurement.collection.log_event_and_bundle_v2", true, true, zzcf.zza);
+        zzV = zzb("measurement.quality.checksum", false, false, null);
+        zzW = zzb("measurement.sdk.dynamite.allow_remote_dynamite3", true, true, zzcg.zza);
+        zzX = zzb("measurement.sdk.collection.validate_param_names_alphabetical", true, true, zzch.zza);
+        zzY = zzb("measurement.audience.use_bundle_end_timestamp_for_non_sequence_property_filters", false, false, zzci.zza);
+        zzZ = zzb("measurement.audience.refresh_event_count_filters_timestamp", false, false, zzcj.zza);
+        zzaa = zzb("measurement.audience.use_bundle_timestamp_for_event_count_filters", false, false, zzck.zza);
+        zzab = zzb("measurement.sdk.collection.retrieve_deeplink_from_bow_2", true, true, zzcl.zza);
+        zzac = zzb("measurement.sdk.collection.last_deep_link_referrer2", true, true, zzcn.zza);
+        zzad = zzb("measurement.sdk.collection.last_deep_link_referrer_campaign2", false, false, zzco.zza);
+        zzae = zzb("measurement.sdk.collection.last_gclid_from_referrer2", false, false, zzcp.zza);
+        zzaf = zzb("measurement.sdk.collection.enable_extend_user_property_size", true, true, zzcq.zza);
+        zzag = zzb("measurement.upload.file_lock_state_check", false, false, zzcr.zza);
+        zzah = zzb("measurement.ga.ga_app_id", false, false, zzcs.zza);
+        zzai = zzb("measurement.lifecycle.app_in_background_parameter", false, false, zzct.zza);
+        zzaj = zzb("measurement.integration.disable_firebase_instance_id", false, false, zzcu.zza);
+        zzak = zzb("measurement.lifecycle.app_backgrounded_engagement", false, false, zzcv.zza);
+        zzal = zzb("measurement.collection.service.update_with_analytics_fix", false, false, zzcw.zza);
+        zzam = zzb("measurement.service.use_appinfo_modified", false, false, zzcy.zza);
+        zzan = zzb("measurement.client.firebase_feature_rollout.v1.enable", true, true, zzcz.zza);
+        zzao = zzb("measurement.client.sessions.check_on_reset_and_enable2", true, true, zzda.zza);
+        zzap = zzb("measurement.scheduler.task_thread.cleanup_on_exit", false, false, zzdb.zza);
+        zzaq = zzb("measurement.upload.file_truncate_fix", false, false, zzdc.zza);
+        zzar = zzb("measurement.sdk.referrer.delayed_install_referrer_api", false, false, zzdd.zza);
+        zzas = zzb("measurement.sdk.screen.disabling_automatic_reporting", true, true, zzde.zza);
+        zzat = zzb("measurement.sdk.screen.manual_screen_view_logging", true, true, zzdf.zza);
+        zzau = zzb("measurement.collection.synthetic_data_mitigation", false, false, zzdg.zza);
+        zzav = zzb("measurement.androidId.delete_feature", true, true, zzdh.zza);
+        zzaw = zzb("measurement.client.consent_state_v1", true, true, zzdj.zza);
+        zzax = zzb("measurement.client.3p_consent_state_v1", true, true, zzdk.zza);
+        zzay = zzb("measurement.service.consent_state_v1_W36", true, true, zzdl.zza);
+        zzaz = zzb("measurement.service.storage_consent_support_version", 203590, 203590, zzdm.zza);
+        zzaA = zzb("measurement.service.directly_maybe_log_error_events", false, false, zzdn.zza);
+        zzaB = zzb("measurement.client.safer_resources", true, true, zzdo.zza);
+    }
+
+    public static Map<String, String> zza(Context context) {
+        com.google.android.gms.internal.measurement.zzen zzenVarZza = com.google.android.gms.internal.measurement.zzen.zza(context.getContentResolver(), com.google.android.gms.internal.measurement.zzex.zza("com.google.android.gms.measurement"));
+        return zzenVarZza == null ? Collections.emptyMap() : zzenVarZza.zzb();
+    }
+
+    static <V> zzdv<V> zzb(String str, V v, V v2, zzdt<V> zzdtVar) {
+        zzdv<V> zzdvVar = new zzdv<>(str, v, v2, zzdtVar, null);
+        zzaC.add(zzdvVar);
+        return zzdvVar;
+    }
+}
