@@ -158,6 +158,7 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
         currMaxFrequency: number | null;
         cores?: number;
         clusterLines?: string[];
+        availableFrequencies?: number[];
       };
       return {
         minFrequency: parsed.minFrequency,
@@ -177,6 +178,9 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
         logicalCores: parsed.cores ?? logicalCores,
         deviceProfile: 'android_native',
         clusterLines: Array.isArray(parsed.clusterLines) ? parsed.clusterLines : [],
+        availableFrequencies: Array.isArray(parsed.availableFrequencies)
+          ? parsed.availableFrequencies
+          : undefined,
       };
     } catch {
       // fallback

@@ -8,6 +8,7 @@ interface SliderRowProps {
   frequency: number | null;
   minFreq: number | null;
   maxFreq: number | null;
+  availableFrequencies?: number[];
   disabled?: boolean;
   onChange: (nextPercentage: number) => void;
 }
@@ -20,6 +21,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
   frequency,
   minFreq,
   maxFreq,
+  availableFrequencies,
   disabled = false,
   onChange,
 }) => {
@@ -62,7 +64,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
 
   useEffect(() => stopHold, []);
 
-  // Exact percentage step corresponding to ~50,000 KHz
+  // Exact percentage step corresponding to next/prev hardware frequency or ~50,000 KHz
   const getStepAmount = () => {
     if (minFreq != null && maxFreq != null && maxFreq > minFreq) {
       return Math.min(0.1, Math.max(0.01, 50000 / (maxFreq - minFreq)));
@@ -72,6 +74,24 @@ export const SliderRow: React.FC<SliderRowProps> = ({
 
   const nudge = (direction: -1 | 1) => {
     if (disabled) return;
+    if (
+      availableFrequencies &&
+      availableFrequencies.length >= 2 &&
+      minFreq != null &&
+      maxFreq != null &&
+      maxFreq > minFreq &&
+      frequency != null
+    ) {
+      let idx = availableFrequencies.findIndex((f) => f >= frequency);
+      if (idx === -1) idx = availableFrequencies.length - 1;
+      const nextIdx = Math.min(
+        availableFrequencies.length - 1,
+        Math.max(0, idx + direction)
+      );
+      const nextFreq = availableFrequencies[nextIdx];
+      onChange(Math.min(1, Math.max(0, (nextFreq - minFreq) / (maxFreq - minFreq))));
+      return;
+    }
     const step = getStepAmount();
     const next = Math.min(1, Math.max(0, latestPctRef.current + direction * step));
     onChange(next);

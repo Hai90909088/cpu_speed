@@ -12,6 +12,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -21,6 +22,12 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeSet;
 
 public class MainActivity extends Activity {
 
@@ -100,26 +107,113 @@ public class MainActivity extends Activity {
 
     public class CPUBridge {
 
-        private static final String CPU_DIR = "/sys/devices/system/cpu/cpu0/cpufreq/";
+        private List<File> getCpuFreqDirs() {
+            List<File> dirs = new ArrayList<>();
+
+            // Check policy* directories first (standard on multi-cluster Android SoCs)
+            File policyRoot = new File("/sys/devices/system/cpu/cpufreq");
+            File[] policyFiles = policyRoot.listFiles();
+            if (policyFiles != null) {
+                for (File f : policyFiles) {
+                    if (f.isDirectory() && f.getName().startsWith("policy")) {
+                        dirs.add(f);
+                    }
+                }
+            }
+
+            // Also include cpu0..cpuN/cpufreq directories
+            int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+            for (int i = 0; i < cores; i++) {
+                File f = new File("/sys/devices/system/cpu/cpu" + i + "/cpufreq");
+                if (f.exists() && f.isDirectory()) {
+                    dirs.add(f);
+                }
+            }
+
+            if (dirs.isEmpty()) {
+                dirs.add(new File("/sys/devices/system/cpu/cpu0/cpufreq"));
+            }
+            return dirs;
+        }
 
         @JavascriptInterface
         public String getCPUInfo() {
             JSONObject obj = new JSONObject();
+            int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
             try {
-                Integer minFreq = readFreq(CPU_DIR + "cpuinfo_min_freq");
-                Integer maxFreq = readFreq(CPU_DIR + "cpuinfo_max_freq");
-                Integer currMin = readFreq(CPU_DIR + "scaling_min_freq");
-                Integer currMax = readFreq(CPU_DIR + "scaling_max_freq");
+                List<File> dirs = getCpuFreqDirs();
+                Integer globalMin = null;
+                Integer globalMax = null;
+                Integer globalCurrMin = null;
+                Integer globalCurrMax = null;
+                TreeSet<Integer> availableFreqs = new TreeSet<>();
 
-                obj.put("minFrequency", minFreq != null ? minFreq : JSONObject.NULL);
-                obj.put("maxFrequency", maxFreq != null ? maxFreq : JSONObject.NULL);
-                obj.put("currMinFrequency", currMin != null ? currMin : JSONObject.NULL);
-                obj.put("currMaxFrequency", currMax != null ? currMax : JSONObject.NULL);
-                int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+                for (File dir : dirs) {
+                    String path = dir.getAbsolutePath() + "/";
+                    Integer minFreq = readFreq(path + "cpuinfo_min_freq");
+                    Integer maxFreq = readFreq(path + "cpuinfo_max_freq");
+                    Integer currMin = readFreq(path + "scaling_min_freq");
+                    Integer currMax = readFreq(path + "scaling_max_freq");
+
+                    if (minFreq != null) {
+                        globalMin = (globalMin == null) ? minFreq : Math.min(globalMin, minFreq);
+                        availableFreqs.add(minFreq);
+                    }
+                    if (maxFreq != null) {
+                        globalMax = (globalMax == null) ? maxFreq : Math.max(globalMax, maxFreq);
+                        availableFreqs.add(maxFreq);
+                    }
+                    if (currMin != null) {
+                        globalCurrMin = (globalCurrMin == null) ? currMin : Math.min(globalCurrMin, currMin);
+                    }
+                    if (currMax != null) {
+                        globalCurrMax = (globalCurrMax == null) ? currMax : Math.max(globalCurrMax, currMax);
+                    }
+
+                    readAvailableFreqs(path + "scaling_available_frequencies", availableFreqs);
+                }
+
+                // Fallback via root if sysfs was completely unreadable without su
+                if (globalMax == null) {
+                    String suDump = runSuAndRead(
+                            "for d in /sys/devices/system/cpu/cpufreq/policy* /sys/devices/system/cpu/cpu*/cpufreq; do " +
+                            "[ -d \"$d\" ] && echo \"DIR:$d\" && " +
+                            "cat \"$d/cpuinfo_min_freq\" 2>/dev/null && " +
+                            "cat \"$d/cpuinfo_max_freq\" 2>/dev/null && " +
+                            "cat \"$d/scaling_min_freq\" 2>/dev/null && " +
+                            "cat \"$d/scaling_max_freq\" 2>/dev/null; " +
+                            "done"
+                    );
+                    if (suDump != null) {
+                        for (String line : suDump.split("\n")) {
+                            line = line.trim();
+                            if (line.isEmpty() || line.startsWith("DIR:")) continue;
+                            try {
+                                int val = Integer.parseInt(line);
+                                globalMin = (globalMin == null) ? val : Math.min(globalMin, val);
+                                globalMax = (globalMax == null) ? val : Math.max(globalMax, val);
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
+                        if (globalCurrMin == null) globalCurrMin = globalMin;
+                        if (globalCurrMax == null) globalCurrMax = globalMax;
+                    }
+                }
+
+                obj.put("minFrequency", globalMin != null ? globalMin : JSONObject.NULL);
+                obj.put("maxFrequency", globalMax != null ? globalMax : JSONObject.NULL);
+                obj.put("currMinFrequency", globalCurrMin != null ? globalCurrMin : JSONObject.NULL);
+                obj.put("currMaxFrequency", globalCurrMax != null ? globalCurrMax : JSONObject.NULL);
                 obj.put("cores", cores);
 
-                org.json.JSONArray clusterArray = new org.json.JSONArray();
-                java.util.LinkedHashMap<Integer, Integer> counts = new java.util.LinkedHashMap<>();
+                JSONArray availArr = new JSONArray();
+                for (Integer f : availableFreqs) {
+                    availArr.put(f);
+                }
+                obj.put("availableFrequencies", availArr);
+
+                JSONArray clusterArray = new JSONArray();
+                LinkedHashMap<Integer, Integer> counts = new LinkedHashMap<>();
                 for (int i = 0; i < cores; i++) {
                     String coreDir = "/sys/devices/system/cpu/cpu" + i + "/cpufreq/";
                     Integer freq = readFreq(coreDir + "cpuinfo_max_freq");
@@ -131,8 +225,8 @@ public class MainActivity extends Activity {
                         counts.put(freq, c == null ? 1 : c + 1);
                     }
                 }
-                for (java.util.Map.Entry<Integer, Integer> entry : counts.entrySet()) {
-                    String ghz = String.format(java.util.Locale.GERMAN, "%.2f", entry.getKey() / 1_000_000.0);
+                for (Map.Entry<Integer, Integer> entry : counts.entrySet()) {
+                    String ghz = String.format(Locale.GERMAN, "%.2f", entry.getKey() / 1_000_000.0);
                     clusterArray.put(entry.getValue() + " x " + ghz + " GHz");
                 }
                 obj.put("clusterLines", clusterArray);
@@ -142,8 +236,9 @@ public class MainActivity extends Activity {
                     obj.put("maxFrequency", JSONObject.NULL);
                     obj.put("currMinFrequency", JSONObject.NULL);
                     obj.put("currMaxFrequency", JSONObject.NULL);
-                    obj.put("cores", Runtime.getRuntime().availableProcessors());
-                    obj.put("clusterLines", new org.json.JSONArray());
+                    obj.put("cores", cores);
+                    obj.put("availableFrequencies", new JSONArray());
+                    obj.put("clusterLines", new JSONArray());
                 } catch (Exception ignored) {
                 }
             }
@@ -159,15 +254,25 @@ public class MainActivity extends Activity {
                 process = Runtime.getRuntime().exec("su");
                 os = new DataOutputStream(process.getOutputStream());
 
-                int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
-                for (int i = 0; i < cores; i++) {
-                    String base = "/sys/devices/system/cpu/cpu" + i + "/cpufreq/";
-                    if (new File(base).exists()) {
-                        os.writeBytes("chmod 644 " + base + "scaling_min_freq\n");
-                        os.writeBytes("echo " + minFreq + " > " + base + "scaling_min_freq\n");
-                        os.writeBytes("chmod 644 " + base + "scaling_max_freq\n");
-                        os.writeBytes("echo " + maxFreq + " > " + base + "scaling_max_freq\n");
+                List<File> dirs = getCpuFreqDirs();
+                for (File dir : dirs) {
+                    String base = dir.getAbsolutePath() + "/";
+                    Integer clusterMin = readFreq(base + "cpuinfo_min_freq");
+                    Integer clusterMax = readFreq(base + "cpuinfo_max_freq");
+
+                    int targetMin = minFreq;
+                    int targetMax = maxFreq;
+                    if (clusterMin != null && clusterMax != null) {
+                        targetMax = Math.max(clusterMin, Math.min(clusterMax, maxFreq));
+                        targetMin = Math.max(clusterMin, Math.min(targetMax, minFreq));
                     }
+
+                    // Write max -> min -> max so kernel accepts both raising and lowering limits
+                    os.writeBytes("chmod 644 " + base + "scaling_max_freq 2>/dev/null\n");
+                    os.writeBytes("echo " + targetMax + " > " + base + "scaling_max_freq 2>/dev/null\n");
+                    os.writeBytes("chmod 644 " + base + "scaling_min_freq 2>/dev/null\n");
+                    os.writeBytes("echo " + targetMin + " > " + base + "scaling_min_freq 2>/dev/null\n");
+                    os.writeBytes("echo " + targetMax + " > " + base + "scaling_max_freq 2>/dev/null\n");
                 }
                 os.writeBytes("exit\n");
                 os.flush();
@@ -203,11 +308,23 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> startActivity(shareIntent));
         }
 
-        private Integer readFreq(String path) {
-            try {
-                BufferedReader br = new BufferedReader(new FileReader(path));
+        private void readAvailableFreqs(String path, TreeSet<Integer> out) {
+            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
                 String line = br.readLine();
-                br.close();
+                if (line != null) {
+                    for (String token : line.trim().split("\\s+")) {
+                        if (!token.isEmpty()) {
+                            out.add(Integer.parseInt(token));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        private Integer readFreq(String path) {
+            try (BufferedReader br = new BufferedReader(new FileReader(path))) {
+                String line = br.readLine();
                 if (line != null && !line.trim().isEmpty()) {
                     return Integer.parseInt(line.trim());
                 }
@@ -229,6 +346,26 @@ public class MainActivity extends Activity {
                 if (p != null) p.destroy();
             }
             return null;
+        }
+
+        private String runSuAndRead(String cmd) {
+            Process p = null;
+            try {
+                p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+                BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line).append('\n');
+                }
+                br.close();
+                p.waitFor();
+                return sb.toString();
+            } catch (Exception e) {
+                return null;
+            } finally {
+                if (p != null) p.destroy();
+            }
         }
     }
 }

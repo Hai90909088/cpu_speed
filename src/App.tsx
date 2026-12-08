@@ -274,6 +274,7 @@ export function App() {
               frequency={selectedMaxFreq}
               minFreq={cpuInfo?.minFrequency ?? null}
               maxFreq={cpuInfo?.maxFrequency ?? null}
+              availableFrequencies={cpuInfo?.availableFrequencies}
               disabled={isUnavailable}
               onChange={handleChangeMaxSlider}
             />
@@ -284,6 +285,7 @@ export function App() {
               frequency={selectedMinFreq}
               minFreq={cpuInfo?.minFrequency ?? null}
               maxFreq={cpuInfo?.maxFrequency ?? null}
+              availableFrequencies={cpuInfo?.availableFrequencies}
               disabled={isUnavailable}
               onChange={handleChangeMinSlider}
             />

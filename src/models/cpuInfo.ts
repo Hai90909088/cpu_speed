@@ -8,6 +8,7 @@ export interface CPUInfoState {
   logicalCores: number;
   deviceProfile: string;
   clusterLines: string[];
+  availableFrequencies?: number[];
 }
 
 export function diffFrequency(info: Pick<CPUInfoState, 'minFrequency' | 'maxFrequency'>): number {
@@ -16,14 +17,32 @@ export function diffFrequency(info: Pick<CPUInfoState, 'minFrequency' | 'maxFreq
 }
 
 export function calcFrequency(
-  info: Pick<CPUInfoState, 'minFrequency' | 'maxFrequency'>,
+  info: Pick<CPUInfoState, 'minFrequency' | 'maxFrequency' | 'availableFrequencies'>,
   percentage: number,
   stepKHz = 50000
 ): number | null {
   if (info.minFrequency == null || info.maxFrequency == null) return null;
   const clamped = Math.min(1, Math.max(0, percentage));
-  const raw = info.minFrequency + diffFrequency(info) * clamped;
-  const snapped = Math.round(raw / stepKHz) * stepKHz;
+  if (clamped <= 0.001) return info.minFrequency;
+  if (clamped >= 0.999) return info.maxFrequency;
+
+  const target = info.minFrequency + diffFrequency(info) * clamped;
+
+  if (info.availableFrequencies && info.availableFrequencies.length >= 2) {
+    let closest = info.availableFrequencies[0];
+    let bestDist = Math.abs(target - closest);
+    for (let i = 1; i < info.availableFrequencies.length; i++) {
+      const f = info.availableFrequencies[i];
+      const d = Math.abs(target - f);
+      if (d < bestDist) {
+        bestDist = d;
+        closest = f;
+      }
+    }
+    return Math.min(info.maxFrequency, Math.max(info.minFrequency, closest));
+  }
+
+  const snapped = Math.round(target / stepKHz) * stepKHz;
   return Math.min(info.maxFrequency, Math.max(info.minFrequency, snapped));
 }
 
