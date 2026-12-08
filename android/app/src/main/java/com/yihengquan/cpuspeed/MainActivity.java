@@ -168,7 +168,6 @@ public class MainActivity extends Activity {
     public class CPUBridge {
 
         private final Map<String, PolicyInfo> cachedPolicies = new ConcurrentHashMap<>();
-        private volatile Integer cachedGlobalMax = null;
 
         private int extractTrailingInt(String name) {
             int end = name.length();
@@ -421,8 +420,6 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                cachedGlobalMax = globalMax;
-
                 obj.put("minFrequency", globalMin != null ? globalMin : JSONObject.NULL);
                 obj.put("maxFrequency", globalMax != null ? globalMax : JSONObject.NULL);
                 obj.put("currMinFrequency", globalCurrMin != null ? globalCurrMin : JSONObject.NULL);
@@ -533,7 +530,6 @@ public class MainActivity extends Activity {
                     int existingMax = info.optInt("maxFrequency", 0);
                     if (scannedMax > existingMax) {
                         info.put("maxFrequency", scannedMax);
-                        cachedGlobalMax = scannedMax;
                     }
                 }
                 info.put("policies", policiesArr);
@@ -559,14 +555,6 @@ public class MainActivity extends Activity {
                 }
 
                 StringBuilder script = new StringBuilder();
-
-                // Enable cpufreq boost if requesting top chip frequency so boost bins on any SoC are unlocked
-                if (cachedGlobalMax == null || maxFreq >= cachedGlobalMax) {
-                    script.append("if [ -e /sys/devices/system/cpu/cpufreq/boost ]; then\n");
-                    script.append("  chmod 644 /sys/devices/system/cpu/cpufreq/boost 2>/dev/null\n");
-                    script.append("  echo 1 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null\n");
-                    script.append("fi\n");
-                }
 
                 if (!cachedPolicies.isEmpty()) {
                     script.append("apply_all() {\n");
@@ -633,26 +621,6 @@ public class MainActivity extends Activity {
                     script.append("  wait\n");
                     script.append("}\n");
                 }
-
-                // Dynamic core scan (supports 4, 8, 10, 12, 16+ core SoCs) for Qualcomm msm_performance
-                script.append("if [ -e /sys/module/msm_performance/parameters/cpu_max_freq ]; then\n");
-                script.append("  max_s=\"\"; min_s=\"\"\n");
-                script.append("  for i in $(seq 0 63); do\n");
-                script.append("    cd=\"/sys/devices/system/cpu/cpu$i/cpufreq\"\n");
-                script.append("    [ -d \"$cd\" ] || continue\n");
-                script.append("    cmax=$(cat \"$cd/cpuinfo_max_freq\" 2>/dev/null)\n");
-                script.append("    cmin=$(cat \"$cd/cpuinfo_min_freq\" 2>/dev/null)\n");
-                script.append("    tmax=").append(maxFreq).append("; tmin=").append(minFreq).append("\n");
-                script.append("    [ -n \"$cmax\" ] && [ \"$tmax\" -gt \"$cmax\" ] && tmax=$cmax\n");
-                script.append("    [ -n \"$cmin\" ] && [ \"$tmax\" -lt \"$cmin\" ] && tmax=$cmin\n");
-                script.append("    [ -n \"$cmin\" ] && [ \"$tmin\" -lt \"$cmin\" ] && tmin=$cmin\n");
-                script.append("    [ \"$tmin\" -gt \"$tmax\" ] && tmin=$tmax\n");
-                script.append("    max_s=\"$max_s $i:$tmax\"; min_s=\"$min_s $i:$tmin\"\n");
-                script.append("  done\n");
-                script.append("  chmod 644 /sys/module/msm_performance/parameters/cpu_max_freq /sys/module/msm_performance/parameters/cpu_min_freq 2>/dev/null\n");
-                script.append("  echo \"${max_s# }\" > /sys/module/msm_performance/parameters/cpu_max_freq 2>/dev/null\n");
-                script.append("  echo \"${min_s# }\" > /sys/module/msm_performance/parameters/cpu_min_freq 2>/dev/null\n");
-                script.append("fi\n");
 
                 // Exynos / global cpufreq ceiling interface if present
                 script.append("if [ -e /sys/power/cpufreq_max_limit ]; then\n");
