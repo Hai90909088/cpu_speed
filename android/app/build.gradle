@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.yihengquan.cpuspeed'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.yihengquan.cpuspeed"
+        minSdk 21
+        targetSdk 34
+        versionCode 1090
+        versionName "1.0.9"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+dependencies {
+}
