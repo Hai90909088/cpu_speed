@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
         private List<File> getCpuFreqDirs() {
             List<File> dirs = new ArrayList<>();
 
-            // Check policy* directories first (standard on multi-cluster Android SoCs)
+            // Prefer policy* directories on multi-cluster Android SoCs
             File policyRoot = new File("/sys/devices/system/cpu/cpufreq");
             File[] policyFiles = policyRoot.listFiles();
             if (policyFiles != null) {
@@ -121,12 +121,14 @@ public class MainActivity extends Activity {
                 }
             }
 
-            // Also include cpu0..cpuN/cpufreq directories
-            int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
-            for (int i = 0; i < cores; i++) {
-                File f = new File("/sys/devices/system/cpu/cpu" + i + "/cpufreq");
-                if (f.exists() && f.isDirectory()) {
-                    dirs.add(f);
+            // Fallback to cpu0..cpuN/cpufreq if policy* is absent
+            if (dirs.isEmpty()) {
+                int cores = Math.max(1, Runtime.getRuntime().availableProcessors());
+                for (int i = 0; i < cores; i++) {
+                    File f = new File("/sys/devices/system/cpu/cpu" + i + "/cpufreq");
+                    if (f.exists() && f.isDirectory()) {
+                        dirs.add(f);
+                    }
                 }
             }
 
@@ -164,7 +166,8 @@ public class MainActivity extends Activity {
                         availableFreqs.add(maxFreq);
                     }
                     if (currMin != null) {
-                        globalCurrMin = (globalCurrMin == null) ? currMin : Math.min(globalCurrMin, currMin);
+                        // Use Math.max across clusters so a capped LITTLE cluster never pulls Min back down
+                        globalCurrMin = (globalCurrMin == null) ? currMin : Math.max(globalCurrMin, currMin);
                     }
                     if (currMax != null) {
                         globalCurrMax = (globalCurrMax == null) ? currMax : Math.max(globalCurrMax, currMax);

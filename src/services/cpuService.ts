@@ -269,10 +269,24 @@ export async function setCPUSpeed(
           message: res.message || 'Failed to apply CPU frequency (root required).',
         };
       }
-      const refreshed = await getCPUInfo();
+      const nextNativeState: CPUInfoState = {
+        ...current,
+        currMinFrequency: clampedMin,
+        currMaxFrequency: clampedMax,
+        minPercentage: calcCurrentPercent(
+          current.minFrequency,
+          current.maxFrequency,
+          clampedMin
+        ),
+        maxPercentage: calcCurrentPercent(
+          current.minFrequency,
+          current.maxFrequency,
+          clampedMax
+        ),
+      };
       return {
         success: true,
-        state: refreshed,
+        state: nextNativeState,
         message: `Applied CPU speed: ${clampedMin} - ${clampedMax} KHz`,
       };
     } catch {

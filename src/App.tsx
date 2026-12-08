@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   MoreVertical,
   Save,
+  Check,
   Sun,
   Moon,
   RefreshCw,
@@ -22,9 +23,7 @@ import { SliderRow } from './components/SliderRow';
 import {
   AboutDialog,
   FeedbackDialog,
-  FirstLaunchDialog,
   LicensesDialog,
-  WhatsNewDialog,
 } from './components/Dialogs';
 
 export function App() {
@@ -33,6 +32,7 @@ export function App() {
   const [maxPercentage, setMaxPercentage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [applying, setApplying] = useState(false);
+  const [savedFlash, setSavedFlash] = useState(false);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = appSettings.getSavedTheme();
@@ -42,21 +42,12 @@ export function App() {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [showProfilePicker, setShowProfilePicker] = useState(false);
-  const [showFirstLaunch, setShowFirstLaunch] = useState(false);
-  const [showWhatsNew, setShowWhatsNew] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showLicenses, setShowLicenses] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
-  const [snackbar, setSnackbar] = useState<string | null>(null);
 
   const menuRef = useRef<HTMLDivElement>(null);
-  const snackTimerRef = useRef<number | null>(null);
-
-  const triggerSnackbar = (msg: string) => {
-    setSnackbar(msg);
-    if (snackTimerRef.current) window.clearTimeout(snackTimerRef.current);
-    snackTimerRef.current = window.setTimeout(() => setSnackbar(null), 4000);
-  };
+  const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -75,6 +66,12 @@ export function App() {
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
   const loadCPUInfo = async (profileId?: string) => {
     setLoading(true);
     const info = await getCPUInfo(profileId);
@@ -86,50 +83,38 @@ export function App() {
 
   useEffect(() => {
     loadCPUInfo();
-
-    if (appSettings.isFirstLaunch()) {
-      setShowFirstLaunch(true);
-    } else if (appSettings.shouldShowWhatsNew()) {
-      setShowWhatsNew(true);
-    }
   }, []);
-
-  const handleCloseFirstLaunch = () => {
-    appSettings.markFirstLaunchDone();
-    setShowFirstLaunch(false);
-    if (appSettings.shouldShowWhatsNew()) {
-      setShowWhatsNew(true);
-    }
-  };
-
-  const handleCloseWhatsNew = () => {
-    appSettings.markWhatsNewDone();
-    setShowWhatsNew(false);
-  };
 
   const selectedMinFreq = cpuInfo ? calcFrequency(cpuInfo, minPercentage) : null;
   const selectedMaxFreq = cpuInfo ? calcFrequency(cpuInfo, maxPercentage) : null;
 
   const handleChangeMinSlider = (nextPct: number) => {
-    setMinPercentage(Math.min(nextPct, maxPercentage));
+    setMinPercentage((prev) => {
+      const clamped = Math.min(nextPct, maxPercentage);
+      return Number.isFinite(clamped) ? clamped : prev;
+    });
   };
 
   const handleChangeMaxSlider = (nextPct: number) => {
-    setMaxPercentage(Math.max(nextPct, minPercentage));
+    setMaxPercentage((prev) => {
+      const clamped = Math.max(nextPct, minPercentage);
+      return Number.isFinite(clamped) ? clamped : prev;
+    });
   };
 
   const handleUpdateSpeed = async () => {
     if (!cpuInfo || selectedMinFreq == null || selectedMaxFreq == null) {
-      triggerSnackbar('Cannot update speed: CPU info is Unknown.');
       return;
     }
     setApplying(true);
     const res = await setCPUSpeed(cpuInfo, selectedMinFreq, selectedMaxFreq);
     setCpuInfo(res.state);
-    setMinPercentage(res.state.minPercentage);
-    setMaxPercentage(res.state.maxPercentage);
     setApplying(false);
-    triggerSnackbar(res.message);
+    if (res.success) {
+      setSavedFlash(true);
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => setSavedFlash(false), 900);
+    }
   };
 
   const handleShare = async () => {
@@ -149,14 +134,13 @@ export function App() {
         });
         return;
       } catch {
-        // fallback to clipboard
+        // ignore share cancel
       }
     }
     try {
       await navigator.clipboard.writeText(shareText);
-      triggerSnackbar('Share link copied to clipboard.');
     } catch {
-      triggerSnackbar('Share: https://github.com/HenryQuan/CPUSpeed');
+      // ignore clipboard restriction
     }
   };
 
@@ -165,7 +149,7 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#fafafa] dark:bg-[#303030] text-neutral-900 dark:text-neutral-100 transition-colors">
-      {/* Minimal AppBar matching screenshot 1 */}
+      {/* Minimal AppBar */}
       <header className="sticky top-0 z-30 bg-[#008577] dark:bg-[#212121] text-white shadow-md">
         <div className="w-full px-5 h-14 flex items-center justify-between">
           <h1 className="text-[20px] font-medium tracking-wide">CPUSpeed</h1>
@@ -259,7 +243,7 @@ export function App() {
         </div>
       </header>
 
-      {/* Centered Body matching screenshot 1 */}
+      {/* Centered Body */}
       <main className="flex-1 w-full max-w-md mx-auto px-5 pb-24 flex flex-col items-center justify-center">
         {loading ? (
           <div className="text-sm text-neutral-500 dark:text-neutral-300">
@@ -267,8 +251,8 @@ export function App() {
           </div>
         ) : (
           <div className="w-full space-y-5">
-            {/* Max first, then Min — matching screenshot 1 */}
             <SliderRow
+              key="slider-max"
               label="Max"
               percentage={maxPercentage}
               frequency={selectedMaxFreq}
@@ -280,6 +264,7 @@ export function App() {
             />
 
             <SliderRow
+              key="slider-min"
               label="Min"
               percentage={minPercentage}
               frequency={selectedMinFreq}
@@ -290,7 +275,6 @@ export function App() {
               onChange={handleChangeMinSlider}
             />
 
-            {/* Centered cluster frequency summary matching screenshot 1 */}
             <div className="pt-2 text-center space-y-0.5 text-[15px] leading-snug text-neutral-700 dark:text-neutral-200 tabular-nums">
               {cpuInfo && cpuInfo.clusterLines.length > 0 ? (
                 cpuInfo.clusterLines.map((line, idx) => (
@@ -306,7 +290,7 @@ export function App() {
         )}
       </main>
 
-      {/* Bottom Centered Pink Save FAB matching screenshot 1 */}
+      {/* Bottom Centered Pink Save FAB */}
       <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-30">
         <button
           type="button"
@@ -316,25 +300,13 @@ export function App() {
           title="Save CPU speed"
           className="w-14 h-14 rounded-full bg-[#e91e63] hover:bg-[#d81b60] active:scale-95 text-white shadow-[0_6px_16px_rgba(0,0,0,0.45)] flex items-center justify-center disabled:opacity-45 transition-all cursor-pointer disabled:cursor-not-allowed"
         >
-          <Save className="w-6 h-6" />
+          {savedFlash ? (
+            <Check className="w-6 h-6" />
+          ) : (
+            <Save className="w-6 h-6" />
+          )}
         </button>
       </div>
-
-      {/* Material SnackBar */}
-      {snackbar && (
-        <div className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md">
-          <div className="flex items-center justify-between gap-4 rounded bg-[#323232] text-white px-4 py-3 text-sm shadow-lg">
-            <span>{snackbar}</span>
-            <button
-              type="button"
-              onClick={() => setSnackbar(null)}
-              className="text-xs font-semibold uppercase tracking-wide text-[#e91e63] hover:opacity-80 cursor-pointer shrink-0"
-            >
-              Dismiss
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Simulated Device Profile Modal (web mode only) */}
       {showProfilePicker && (
@@ -379,12 +351,7 @@ export function App() {
         </div>
       )}
 
-      {/* Dialogs */}
-      <FirstLaunchDialog
-        open={showFirstLaunch}
-        onClose={handleCloseFirstLaunch}
-      />
-      <WhatsNewDialog open={showWhatsNew} onClose={handleCloseWhatsNew} />
+      {/* Menu Dialogs */}
       <AboutDialog
         open={showAbout}
         onClose={() => setShowAbout(false)}
@@ -401,7 +368,7 @@ export function App() {
         open={showFeedback}
         onClose={() => setShowFeedback(false)}
         onSubmit={() => {
-          triggerSnackbar('Thank you for your feedback!');
+          // feedback submitted
         }}
       />
     </div>

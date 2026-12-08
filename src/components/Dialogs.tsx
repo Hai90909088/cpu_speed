@@ -28,10 +28,12 @@ const DialogWrapper: React.FC<DialogWrapperProps> = ({
         className="w-full max-w-md rounded bg-white dark:bg-[#2b2b2b] text-neutral-900 dark:text-neutral-100 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 pt-5 pb-2">
-          <h2 className="text-lg font-medium">{title}</h2>
-        </div>
-        <div className="px-6 py-2 text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed">
+        {title && (
+          <div className="px-6 pt-5 pb-2">
+            <h2 className="text-lg font-medium">{title}</h2>
+          </div>
+        )}
+        <div className={`px-6 ${title ? 'py-2' : 'pt-5 pb-2'} text-sm text-neutral-700 dark:text-neutral-300 leading-relaxed`}>
           {children}
         </div>
         <div className="px-4 py-3 flex flex-wrap items-center justify-end gap-1">
@@ -41,70 +43,6 @@ const DialogWrapper: React.FC<DialogWrapperProps> = ({
     </div>
   );
 };
-
-export const FirstLaunchDialog: React.FC<{
-  open: boolean;
-  onClose: () => void;
-}> = ({ open, onClose }) => (
-  <DialogWrapper
-    open={open}
-    title="CPUSpeed"
-    onClose={onClose}
-    actions={
-      <button
-        type="button"
-        onClick={onClose}
-        className="px-4 py-2 text-sm font-medium uppercase tracking-wide text-[#008577] dark:text-[#03dac6] hover:bg-[#008577]/10 rounded transition-colors cursor-pointer"
-      >
-        Close
-      </button>
-    }
-  >
-    <div className="space-y-3">
-      <p>Thank you for downloading this app.</p>
-      <p>
-        Please note that if you underclock your device, it might freeze or even
-        shutdown in the worst case. If you overclock your device, it might
-        become warm and battery may run out quickly.
-      </p>
-      <p>
-        This app might not work on your device. In this case, you may try other
-        apps.
-      </p>
-    </div>
-  </DialogWrapper>
-);
-
-export const WhatsNewDialog: React.FC<{
-  open: boolean;
-  onClose: () => void;
-}> = ({ open, onClose }) => (
-  <DialogWrapper
-    open={open}
-    title="Version 1.0.9"
-    onClose={onClose}
-    actions={
-      <button
-        type="button"
-        onClick={onClose}
-        className="px-4 py-2 text-sm font-medium uppercase tracking-wide text-[#008577] dark:text-[#03dac6] hover:bg-[#008577]/10 rounded transition-colors cursor-pointer"
-      >
-        Close
-      </button>
-    }
-  >
-    <div className="space-y-2">
-      <p className="font-medium text-neutral-900 dark:text-neutral-100">
-        Thank you for 50k downloads :)
-      </p>
-      <ul className="space-y-1 text-neutral-700 dark:text-neutral-300">
-        <li>- Added dark theme support</li>
-        <li>- Minor UI improvements</li>
-        <li>- Updated privacy policy</li>
-      </ul>
-    </div>
-  </DialogWrapper>
-);
 
 export const AboutDialog: React.FC<{
   open: boolean;
