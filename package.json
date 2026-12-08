@@ -7,7 +7,9 @@
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc -b && vite build",
     "prepare:android": "npm run build && rm -rf android/app/src/main/assets/www && mkdir -p android/app/src/main/assets/www && cp -r dist/* android/app/src/main/assets/www/ && rm -rf android/app/src/main/assets/www/assets/aistudio",
-    "build:apk": "npm run prepare:android && cd android && ./gradlew assembleDebug",
+    "build:apk": "npm run prepare:android && cd android && ./gradlew assembleDebug assembleRelease",
+    "build:apk:debug": "npm run prepare:android && cd android && ./gradlew assembleDebug",
+    "build:apk:release": "npm run prepare:android && cd android && ./gradlew assembleRelease",
     "lint": "tsc --noEmit",
     "preview": "vite preview --host 0.0.0.0 --port 3000"
   },
