@@ -3,13 +3,12 @@ plugins {
 }
 
 android {
-    namespace 'com.yihengquan.cpuspeed'
-    compileSdk 34
+    compileSdkVersion 33
 
     defaultConfig {
         applicationId "com.yihengquan.cpuspeed"
-        minSdk 21
-        targetSdk 34
+        minSdkVersion 21
+        targetSdkVersion 33
         versionCode 1090
         versionName "1.0.9"
     }
@@ -22,8 +21,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_11
-        targetCompatibility JavaVersion.VERSION_11
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
     }
 }
 
