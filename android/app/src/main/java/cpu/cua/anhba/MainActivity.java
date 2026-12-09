@@ -17,6 +17,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
@@ -52,8 +53,9 @@ public class MainActivity extends Activity {
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
+        settings.setDomStorageEnabled(false);
+        settings.setDatabaseEnabled(false);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
@@ -70,6 +72,12 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (cpuBridge != null) {
             cpuBridge.shutdownSu();
+        }
+        if (webView != null) {
+            webView.clearCache(true);
+            webView.clearHistory();
+            webView.destroy();
+            webView = null;
         }
         super.onDestroy();
     }
@@ -91,7 +99,7 @@ public class MainActivity extends Activity {
                     return null;
                 }
             }
-            return super.shouldInterceptRequest(view, request);
+            return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
         }
 
         private String getMimeType(String path) {
