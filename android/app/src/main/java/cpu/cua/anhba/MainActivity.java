@@ -56,11 +56,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        overridePendingTransition(0, 0);
 
         mainHandler = new Handler(Looper.getMainLooper());
         bridgeExecutor = Executors.newSingleThreadExecutor();
         watchdogExecutor = Executors.newSingleThreadScheduledExecutor();
         destroyed = false;
+
+        cpuBridge = new CPUBridge();
+        new Thread(() -> cpuBridge.preloadAndWarmup(), "cpuspeed-preload").start();
 
         webView = new WebView(this);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -77,12 +81,15 @@ public class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
 
-        cpuBridge = new CPUBridge();
-        bridgeExecutor.execute(() -> cpuBridge.warmupSu());
-
         webView.addJavascriptInterface(cpuBridge, "AndroidCPU");
         webView.setWebViewClient(new LocalAssetWebViewClient());
         webView.loadUrl(APP_ORIGIN + "/index.html");
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        overridePendingTransition(0, 0);
     }
 
     @Override
@@ -243,11 +250,25 @@ public class MainActivity extends Activity {
 
         private final Map<String, PolicyInfo> cachedPolicies = new ConcurrentHashMap<>();
         private volatile GpuInfo cachedGpu = null;
+        private volatile String preloadedCpuInfoJson = null;
         private final Object suLock = new Object();
         private volatile Process suProcess;
         private BufferedWriter suWriter;
         private BufferedReader suReader;
         private int suCommandSeq = 0;
+
+        void preloadAndWarmup() {
+            try {
+                preloadedCpuInfoJson = getCPUInfo();
+            } catch (Exception ignored) {
+            }
+            warmupSu();
+        }
+
+        @JavascriptInterface
+        public String getPreloadedCPUInfo() {
+            return preloadedCpuInfoJson != null ? preloadedCpuInfoJson : "";
+        }
 
         @JavascriptInterface
         public void callAsync(final String requestId, final String action, final String payloadJson) {

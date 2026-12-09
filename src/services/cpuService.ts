@@ -25,6 +25,7 @@ const DEFAULT_FALLBACK_PROFILE = {
 
 interface AndroidCPUBridge {
   getCPUInfo: () => string;
+  getPreloadedCPUInfo?: () => string;
   scanCPUCores?: () => string;
   setSpeed: (minFreq: number, maxFreq: number) => string;
   setSpeedWithGpu?: (minFreq: number, maxFreq: number, gpuFreq: number) => string;
@@ -40,6 +41,36 @@ declare global {
 
 export function isAndroidNative(): boolean {
   return typeof window !== 'undefined' && typeof window.AndroidCPU !== 'undefined';
+}
+
+export function getInitialCPUInfoSync(): CPUInfoState | null {
+  const logicalCores =
+    typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+      ? navigator.hardwareConcurrency
+      : 8;
+
+  if (isAndroidNative()) {
+    try {
+      const raw = window.AndroidCPU!.getPreloadedCPUInfo?.();
+      if (raw && raw.length > 2) {
+        return parseNativePayload(raw, logicalCores);
+      }
+    } catch {
+      // fall through
+    }
+    return null;
+  }
+
+  try {
+    const raw = localStorage.getItem(CPU_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CPUInfoState;
+      return { ...parsed, logicalCores };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 const pendingNativeRequests = new Map<string, (responseJson: string) => void>();

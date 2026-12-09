@@ -8,29 +8,46 @@ import {
 } from './models/cpuInfo';
 import {
   getCPUInfo,
+  getInitialCPUInfoSync,
   scanCPUCores,
   setCPUSpeed,
 } from './services/cpuService';
 import { SliderRow } from './components/SliderRow';
 
 export function App() {
-  const [cpuInfo, setCpuInfo] = useState<CPUInfoState | null>(null);
-  const [minPercentage, setMinPercentage] = useState(0);
-  const [maxPercentage, setMaxPercentage] = useState(1);
-  const [gpuPercentage, setGpuPercentage] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const initialInfoRef = useRef<CPUInfoState | null | undefined>(undefined);
+  if (initialInfoRef.current === undefined) {
+    initialInfoRef.current = getInitialCPUInfoSync();
+  }
+  const initialInfo = initialInfoRef.current;
+  const initialGpuPct = initialInfo?.gpu?.supported
+    ? calcCurrentPercent(
+        initialInfo.gpu.minFrequency,
+        initialInfo.gpu.maxFrequency,
+        initialInfo.gpu.currFrequency
+      )
+    : 1;
+
+  const [cpuInfo, setCpuInfo] = useState<CPUInfoState | null>(initialInfo);
+  const [minPercentage, setMinPercentage] = useState(
+    initialInfo?.minPercentage ?? 0
+  );
+  const [maxPercentage, setMaxPercentage] = useState(
+    initialInfo?.maxPercentage ?? 1
+  );
+  const [gpuPercentage, setGpuPercentage] = useState(initialGpuPct);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [toastText, setToastText] = useState<string | null>(null);
 
-  const minPctRef = useRef(0);
-  const maxPctRef = useRef(1);
-  const gpuPctRef = useRef(1);
+  const minPctRef = useRef(initialInfo?.minPercentage ?? 0);
+  const maxPctRef = useRef(initialInfo?.maxPercentage ?? 1);
+  const gpuPctRef = useRef(initialGpuPct);
   const applyingRef = useRef(false);
   const refreshingRef = useRef(false);
-  const cpuInfoRef = useRef<CPUInfoState | null>(null);
+  const cpuInfoRef = useRef<CPUInfoState | null>(initialInfo);
   const toastTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const savePointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -73,16 +90,13 @@ export function App() {
     }
   };
 
-  const loadCPUInfo = async () => {
-    setLoading(true);
-    const info = await getCPUInfo();
-    setCpuInfo(info);
-    syncSliders(info);
-    setLoading(false);
-  };
-
   useEffect(() => {
-    loadCPUInfo();
+    if (!initialInfoRef.current || initialInfoRef.current.maxFrequency == null) {
+      getCPUInfo().then((info) => {
+        setCpuInfo(info);
+        syncSliders(info);
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -194,7 +208,7 @@ export function App() {
               type="button"
               onClick={() => setMenuOpen((prev) => !prev)}
               aria-label="Menu"
-              className="p-2 -mr-2 rounded-full hover:bg-white/10 transition-colors cursor-pointer touch-manipulation"
+              className="p-2 -mr-2 rounded-full hover:bg-white/10 cursor-pointer touch-manipulation"
             >
               <MoreVertical className="w-5 h-5" />
             </button>
@@ -217,11 +231,6 @@ export function App() {
 
       {/* Centered Body */}
       <main className="flex-1 w-full max-w-md mx-auto px-5 pb-24 flex flex-col items-center justify-center overflow-hidden">
-        {loading ? (
-          <div className="text-sm text-neutral-300">
-            Loading CPU info...
-          </div>
-        ) : (
           <div className="w-full space-y-4">
             <SliderRow
               key="slider-max"
@@ -274,7 +283,6 @@ export function App() {
               )}
             </div>
           </div>
-        )}
       </main>
 
       {/* Raised & Enlarged Pink Save FAB */}
@@ -282,13 +290,13 @@ export function App() {
         <button
           type="button"
           onPointerDown={(e) => {
-            if (isUnavailable || loading || applyingRef.current) return;
+            if (isUnavailable || applyingRef.current) return;
             savePointerRef.current = { x: e.clientX, y: e.clientY };
           }}
           onPointerUp={(e) => {
             const start = savePointerRef.current;
             savePointerRef.current = null;
-            if (!start || isUnavailable || loading || applyingRef.current) return;
+            if (!start || isUnavailable || applyingRef.current) return;
             const dx = e.clientX - start.x;
             const dy = e.clientY - start.y;
             if (dx * dx + dy * dy <= 28 * 28) {
@@ -309,7 +317,7 @@ export function App() {
             }
             handleUpdateSpeed();
           }}
-          disabled={isUnavailable || loading}
+          disabled={isUnavailable}
           aria-label="Save CPU speed"
           title="Save CPU speed"
           className="w-16 h-16 rounded-full bg-[#e91e63] text-white shadow-[0_8px_20px_rgba(0,0,0,0.48)] flex items-center justify-center disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed touch-manipulation select-none"

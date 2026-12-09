@@ -160,7 +160,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
 
       {/* Custom pill slider locked against vertical page scroll */}
       <div
-        className={`flex items-center gap-2.5 rounded-2xl border p-2 transition-opacity touch-none border-[#323c47] bg-[#0c1015] ${
+        className={`flex items-center gap-2.5 rounded-2xl border p-2 touch-none border-[#323c47] bg-[#0c1015] ${
           disabled ? 'opacity-45 pointer-events-none' : ''
         }`}
       >
@@ -177,7 +177,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           onPointerLeave={stopHold}
           onPointerCancel={stopHold}
           aria-label={`Decrease ${label}`}
-          className="w-11 h-11 shrink-0 rounded-full border border-[#3a4552] bg-[#0a0e13] text-white flex items-center justify-center hover:bg-[#171e26] active:scale-95 disabled:opacity-40 transition-transform cursor-pointer touch-none"
+          className="w-11 h-11 shrink-0 rounded-full border border-[#3a4552] bg-[#0a0e13] text-white flex items-center justify-center hover:bg-[#171e26] disabled:opacity-40 cursor-pointer touch-none"
         >
           <Minus className="w-4 h-4 stroke-[2.5]" />
         </button>
@@ -209,9 +209,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
         >
           {/* Filled cyan-blue track */}
           <div
-            className={`absolute inset-y-0 left-0 bg-[#165670] will-change-transform ${
-              isDragging ? '' : 'transition-[width] duration-100 ease-out'
-            }`}
+            className="absolute inset-y-0 left-0 bg-[#165670]"
             style={{
               width: trackWidth > 0 ? `${Math.min(trackWidth, fillWidth)}px` : `${pct}%`,
             }}
@@ -219,9 +217,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
 
           {/* Bright sky-blue rounded block thumb */}
           <div
-            className={`absolute top-0 bottom-0 rounded-[10px] bg-[#29b6f6] shadow-md will-change-transform ${
-              isDragging ? 'scale-[1.03]' : 'transition-transform duration-100 ease-out'
-            }`}
+            className="absolute top-0 bottom-0 rounded-[10px] bg-[#29b6f6] shadow-md"
             style={{
               width: `${THUMB_WIDTH}px`,
               transform:
@@ -246,7 +242,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           onPointerLeave={stopHold}
           onPointerCancel={stopHold}
           aria-label={`Increase ${label}`}
-          className="w-11 h-11 shrink-0 rounded-full border border-[#3a4552] bg-[#0a0e13] text-white flex items-center justify-center hover:bg-[#171e26] active:scale-95 disabled:opacity-40 transition-transform cursor-pointer touch-none"
+          className="w-11 h-11 shrink-0 rounded-full border border-[#3a4552] bg-[#0a0e13] text-white flex items-center justify-center hover:bg-[#171e26] disabled:opacity-40 cursor-pointer touch-none"
         >
           <Plus className="w-4 h-4 stroke-[2.5]" />
         </button>

@@ -18,4 +18,11 @@
     user-select: none;
     -webkit-tap-highlight-color: transparent;
   }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
 }
