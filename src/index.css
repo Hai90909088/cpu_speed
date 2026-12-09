@@ -1,60 +1,21 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
-
 @layer base {
-  body {
-    font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
     margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    background-color: #303030;
+    font-family: Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
   }
-}
-
-/* Material-style range slider styling */
-input[type="range"].material-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 4px;
-  border-radius: 2px;
-  outline: none;
-  cursor: pointer;
-}
-
-input[type="range"].material-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #008577;
-  cursor: pointer;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28);
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
-}
-
-input[type="range"].material-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
-  box-shadow: 0 0 0 8px rgba(0, 133, 119, 0.16);
-}
-
-.dark input[type="range"].material-slider::-webkit-slider-thumb {
-  background: #03dac6;
-}
-
-.dark input[type="range"].material-slider::-webkit-slider-thumb:hover {
-  box-shadow: 0 0 0 8px rgba(3, 218, 198, 0.18);
-}
-
-input[type="range"].material-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: 50%;
-  background: #008577;
-  cursor: pointer;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.28);
-}
-
-.dark input[type="range"].material-slider::-moz-range-thumb {
-  background: #03dac6;
 }

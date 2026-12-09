@@ -1,147 +1,26 @@
 import { CPUInfoState, GpuInfoState, PolicyDetail, calcCurrentPercent, formatGHzCluster } from '../models/cpuInfo';
 
-const FIRST_LAUNCH_KEY = 'cpuspeed:firstlaunch';
-const WHATS_NEW_KEY = 'cpuspeed:1.0.9';
-const THEME_KEY = 'cpuspeed:theme';
 const CPU_STATE_KEY = 'cpuspeed:simulated_state_v3';
 
-export interface DeviceProfile {
-  id: string;
-  label: string;
-  minFrequency: number | null;
-  maxFrequency: number | null;
-  defaultCurrMin: number | null;
-  defaultCurrMax: number | null;
-  clusters: Array<{ count: number; freqKHz: number }>;
-  gpu: GpuInfoState;
-}
-
-export const DEVICE_PROFILES: DeviceProfile[] = [
-  {
-    id: 'sd8g2',
-    label: 'Snapdragon 8 Gen 2 (Rooted Android)',
-    minFrequency: 307200,
-    maxFrequency: 3187200,
-    defaultCurrMin: 3187200,
-    defaultCurrMax: 3187200,
-    clusters: [
-      { count: 3, freqKHz: 2020000 },
-      { count: 4, freqKHz: 2800000 },
-      { count: 1, freqKHz: 3190000 },
-    ],
-    gpu: {
-      supported: true,
-      name: 'Adreno (kgsl-3d0)',
-      minFrequency: 220000,
-      maxFrequency: 680000,
-      currFrequency: 680000,
-      availableFrequencies: [220000, 315000, 415000, 525000, 591000, 680000],
-    },
-  },
-  {
-    id: 'sd865',
-    label: 'Snapdragon 865 (Rooted Android)',
-    minFrequency: 300000,
-    maxFrequency: 2841600,
-    defaultCurrMin: 300000,
-    defaultCurrMax: 2419200,
-    clusters: [
-      { count: 4, freqKHz: 1800000 },
-      { count: 3, freqKHz: 2420000 },
-      { count: 1, freqKHz: 2840000 },
-    ],
-    gpu: {
-      supported: true,
-      name: 'Adreno (kgsl-3d0)',
-      minFrequency: 305000,
-      maxFrequency: 587000,
-      currFrequency: 587000,
-      availableFrequencies: [305000, 400000, 490000, 587000],
-    },
-  },
-  {
-    id: 'helio_g90t',
-    label: 'MediaTek Helio G90T (Rooted Android)',
-    minFrequency: 500000,
-    maxFrequency: 2050000,
-    defaultCurrMin: 500000,
-    defaultCurrMax: 2050000,
-    clusters: [
-      { count: 6, freqKHz: 2000000 },
-      { count: 2, freqKHz: 2050000 },
-    ],
-    gpu: {
-      supported: true,
-      name: 'MediaTek GPU',
-      minFrequency: 300000,
-      maxFrequency: 800000,
-      currFrequency: 800000,
-      availableFrequencies: [300000, 450000, 620000, 800000],
-    },
-  },
-  {
-    id: 'unknown',
-    label: 'Unrooted / Unsupported Device',
-    minFrequency: null,
-    maxFrequency: null,
-    defaultCurrMin: null,
-    defaultCurrMax: null,
-    clusters: [],
-    gpu: {
-      supported: false,
-      name: '',
-      minFrequency: null,
-      maxFrequency: null,
-      currFrequency: null,
-      availableFrequencies: [],
-    },
-  },
-];
-
-export const appSettings = {
-  isFirstLaunch(): boolean {
-    try {
-      return localStorage.getItem(FIRST_LAUNCH_KEY) !== 'false';
-    } catch {
-      return true;
-    }
-  },
-  markFirstLaunchDone(): void {
-    try {
-      localStorage.setItem(FIRST_LAUNCH_KEY, 'false');
-    } catch {
-      // ignore
-    }
-  },
-  shouldShowWhatsNew(): boolean {
-    try {
-      return localStorage.getItem(WHATS_NEW_KEY) !== 'false';
-    } catch {
-      return true;
-    }
-  },
-  markWhatsNewDone(): void {
-    try {
-      localStorage.setItem(WHATS_NEW_KEY, 'false');
-    } catch {
-      // ignore
-    }
-  },
-  getSavedTheme(): 'light' | 'dark' | null {
-    try {
-      const val = localStorage.getItem(THEME_KEY);
-      return val === 'light' || val === 'dark' ? val : null;
-    } catch {
-      return null;
-    }
-  },
-  setSavedTheme(theme: 'light' | 'dark'): void {
-    try {
-      localStorage.setItem(THEME_KEY, theme);
-    } catch {
-      // ignore
-    }
-  },
+const DEFAULT_FALLBACK_PROFILE = {
+  id: 'sd8g2',
+  minFrequency: 307200,
+  maxFrequency: 3187200,
+  defaultCurrMin: 3187200,
+  defaultCurrMax: 3187200,
+  clusters: [
+    { count: 3, freqKHz: 2020000 },
+    { count: 4, freqKHz: 2800000 },
+    { count: 1, freqKHz: 3190000 },
+  ],
+  gpu: {
+    supported: true,
+    name: 'Adreno (kgsl-3d0)',
+    minFrequency: 220000,
+    maxFrequency: 680000,
+    currFrequency: 680000,
+    availableFrequencies: [220000, 315000, 415000, 525000, 591000, 680000],
+  } as GpuInfoState,
 };
 
 interface AndroidCPUBridge {
@@ -149,7 +28,6 @@ interface AndroidCPUBridge {
   scanCPUCores?: () => string;
   setSpeed: (minFreq: number, maxFreq: number) => string;
   setSpeedWithGpu?: (minFreq: number, maxFreq: number, gpuFreq: number) => string;
-  shareApp?: (text: string) => void;
 }
 
 declare global {
@@ -163,12 +41,10 @@ export function isAndroidNative(): boolean {
 }
 
 function buildSimulatedClusterLines(
-  profile: DeviceProfile,
   currMin: number | null,
   currMax: number | null
 ): string[] {
-  if (profile.clusters.length === 0) return [];
-  return profile.clusters.map((c) => {
+  return DEFAULT_FALLBACK_PROFILE.clusters.map((c) => {
     const capped =
       currMax != null && currMin != null
         ? Math.min(currMax, Math.max(currMin, c.freqKHz))
@@ -233,10 +109,8 @@ export async function scanCPUCores(): Promise<CPUInfoState> {
   }
 
   const info = await getCPUInfo();
-  const profile =
-    DEVICE_PROFILES.find((p) => p.id === info.deviceProfile) ?? DEVICE_PROFILES[0];
   let coreOffset = 0;
-  const policies: PolicyDetail[] = profile.clusters.map((c) => {
+  const policies: PolicyDetail[] = DEFAULT_FALLBACK_PROFILE.clusters.map((c) => {
     const indices: number[] = [];
     for (let i = 0; i < c.count; i++) {
       indices.push(coreOffset + i);
@@ -247,7 +121,7 @@ export async function scanCPUCores(): Promise<CPUInfoState> {
       name,
       path: `/sys/devices/system/cpu/cpufreq/${name}`,
       cpus: indices.join(' '),
-      minFreq: profile.minFrequency,
+      minFreq: DEFAULT_FALLBACK_PROFILE.minFrequency,
       maxFreq: c.freqKHz,
       currMin: info.currMinFrequency,
       currMax: info.currMaxFrequency != null ? Math.min(c.freqKHz, info.currMaxFrequency) : c.freqKHz,
@@ -259,13 +133,13 @@ export async function scanCPUCores(): Promise<CPUInfoState> {
   };
 }
 
-export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
+export async function getCPUInfo(): Promise<CPUInfoState> {
   const logicalCores =
     typeof navigator !== 'undefined' && navigator.hardwareConcurrency
       ? navigator.hardwareConcurrency
       : 8;
 
-  if (isAndroidNative() && !profileId) {
+  if (isAndroidNative()) {
     try {
       const raw = window.AndroidCPU!.getCPUInfo();
       return parseNativePayload(raw, logicalCores);
@@ -276,7 +150,7 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
 
   try {
     const raw = localStorage.getItem(CPU_STATE_KEY);
-    if (raw && !profileId) {
+    if (raw) {
       const parsed = JSON.parse(raw) as CPUInfoState;
       return {
         ...parsed,
@@ -287,32 +161,28 @@ export async function getCPUInfo(profileId?: string): Promise<CPUInfoState> {
     // fallback
   }
 
-  const profile =
-    DEVICE_PROFILES.find((p) => p.id === (profileId ?? 'sd8g2')) ?? DEVICE_PROFILES[0];
-
   const state: CPUInfoState = {
-    minFrequency: profile.minFrequency,
-    maxFrequency: profile.maxFrequency,
-    currMinFrequency: profile.defaultCurrMin,
-    currMaxFrequency: profile.defaultCurrMax,
+    minFrequency: DEFAULT_FALLBACK_PROFILE.minFrequency,
+    maxFrequency: DEFAULT_FALLBACK_PROFILE.maxFrequency,
+    currMinFrequency: DEFAULT_FALLBACK_PROFILE.defaultCurrMin,
+    currMaxFrequency: DEFAULT_FALLBACK_PROFILE.defaultCurrMax,
     minPercentage: calcCurrentPercent(
-      profile.minFrequency,
-      profile.maxFrequency,
-      profile.defaultCurrMin
+      DEFAULT_FALLBACK_PROFILE.minFrequency,
+      DEFAULT_FALLBACK_PROFILE.maxFrequency,
+      DEFAULT_FALLBACK_PROFILE.defaultCurrMin
     ),
     maxPercentage: calcCurrentPercent(
-      profile.minFrequency,
-      profile.maxFrequency,
-      profile.defaultCurrMax
+      DEFAULT_FALLBACK_PROFILE.minFrequency,
+      DEFAULT_FALLBACK_PROFILE.maxFrequency,
+      DEFAULT_FALLBACK_PROFILE.defaultCurrMax
     ),
     logicalCores,
-    deviceProfile: profile.id,
+    deviceProfile: DEFAULT_FALLBACK_PROFILE.id,
     clusterLines: buildSimulatedClusterLines(
-      profile,
-      profile.defaultCurrMin,
-      profile.defaultCurrMax
+      DEFAULT_FALLBACK_PROFILE.defaultCurrMin,
+      DEFAULT_FALLBACK_PROFILE.defaultCurrMax
     ),
-    gpu: profile.gpu,
+    gpu: DEFAULT_FALLBACK_PROFILE.gpu,
   };
 
   try {
@@ -425,9 +295,6 @@ export async function setCPUSpeed(
     }
   }
 
-  const profile =
-    DEVICE_PROFILES.find((p) => p.id === current.deviceProfile) ?? DEVICE_PROFILES[0];
-
   const nextGpu =
     current.gpu?.supported
       ? {
@@ -450,7 +317,7 @@ export async function setCPUSpeed(
       current.maxFrequency,
       clampedMax
     ),
-    clusterLines: buildSimulatedClusterLines(profile, clampedMin, clampedMax),
+    clusterLines: buildSimulatedClusterLines(clampedMin, clampedMax),
     gpu: nextGpu,
   };
 

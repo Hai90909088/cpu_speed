@@ -2,9 +2,9 @@ package com.yihengquan.cpuspeed;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -45,12 +45,18 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         webView = new WebView(this);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
 
         cpuBridge = new CPUBridge();
         new Thread(() -> cpuBridge.warmupSu(), "cpuspeed-su-warmup").start();
@@ -66,15 +72,6 @@ public class MainActivity extends Activity {
             cpuBridge.shutdownSu();
         }
         super.onDestroy();
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
-        } else {
-            super.onBackPressed();
-        }
     }
 
     private class LocalAssetWebViewClient extends WebViewClient {
@@ -95,17 +92,6 @@ public class MainActivity extends Activity {
                 }
             }
             return super.shouldInterceptRequest(view, request);
-        }
-
-        @Override
-        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            Uri url = request.getUrl();
-            if (url != null && !"appassets.androidplatform.net".equals(url.getHost())) {
-                Intent intent = new Intent(Intent.ACTION_VIEW, url);
-                startActivity(intent);
-                return true;
-            }
-            return false;
         }
 
         private String getMimeType(String path) {

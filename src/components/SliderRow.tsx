@@ -121,6 +121,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
     e.preventDefault();
+    e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     setIsDragging(true);
     updateFromClientX(e.clientX);
@@ -130,6 +131,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
     if (disabled || !isDragging) return;
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.preventDefault();
+      e.stopPropagation();
       updateFromClientX(e.clientX);
     }
   };
@@ -146,21 +148,21 @@ export const SliderRow: React.FC<SliderRowProps> = ({
   const fillWidth = thumbX + THUMB_WIDTH * 0.7;
 
   return (
-    <div className="w-full space-y-2 select-none">
+    <div className="w-full space-y-2 select-none touch-none">
       <div className="flex items-center justify-between px-1">
-        <span className="text-[15px] font-medium text-neutral-800 dark:text-neutral-100">
+        <span className="text-[15px] font-medium text-neutral-100">
           {label}
         </span>
-        <span className="text-[15px] font-normal tabular-nums text-neutral-800 dark:text-neutral-100">
+        <span className="text-[15px] font-normal tabular-nums text-neutral-100">
           {formatValue ? formatValue(frequency) : formatKHz(frequency)}
         </span>
       </div>
 
-      {/* Custom pill slider optimized for smooth mobile dragging */}
+      {/* Custom pill slider locked against vertical page scroll */}
       <div
-        className={`flex items-center gap-2.5 rounded-2xl border p-2 transition-opacity ${
+        className={`flex items-center gap-2.5 rounded-2xl border p-2 transition-opacity touch-none border-[#323c47] bg-[#0c1015] ${
           disabled ? 'opacity-45 pointer-events-none' : ''
-        } border-neutral-300 bg-neutral-200/80 dark:border-[#323c47] dark:bg-[#0c1015]`}
+        }`}
       >
         {/* Minus Button (supports tap + press-and-hold) */}
         <button
@@ -168,13 +170,14 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           disabled={disabled || clamped <= 0}
           onPointerDown={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             startHold(-1);
           }}
           onPointerUp={stopHold}
           onPointerLeave={stopHold}
           onPointerCancel={stopHold}
           aria-label={`Decrease ${label}`}
-          className="w-11 h-11 shrink-0 rounded-full border border-neutral-400/70 dark:border-[#3a4552] bg-white dark:bg-[#0a0e13] text-neutral-800 dark:text-white flex items-center justify-center hover:bg-neutral-100 dark:hover:bg-[#171e26] active:scale-95 disabled:opacity-40 transition-transform cursor-pointer touch-manipulation"
+          className="w-11 h-11 shrink-0 rounded-full border border-[#3a4552] bg-[#0a0e13] text-white flex items-center justify-center hover:bg-[#171e26] active:scale-95 disabled:opacity-40 transition-transform cursor-pointer touch-none"
         >
           <Minus className="w-4 h-4 stroke-[2.5]" />
         </button>
@@ -184,7 +187,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           ref={trackRef}
           role="slider"
           tabIndex={disabled ? -1 : 0}
-          aria-label={`${label} CPU frequency slider`}
+          aria-label={`${label} frequency slider`}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(pct)}
@@ -202,11 +205,11 @@ export const SliderRow: React.FC<SliderRowProps> = ({
               nudge(1);
             }
           }}
-          className="relative flex-1 h-11 rounded-xl border border-neutral-400/60 dark:border-[#3c4856] bg-neutral-300/70 dark:bg-[#141a22] overflow-hidden touch-none select-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#29b6f6]/50"
+          className="relative flex-1 h-11 rounded-xl border border-[#3c4856] bg-[#141a22] overflow-hidden touch-none select-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#29b6f6]/50"
         >
           {/* Filled cyan-blue track */}
           <div
-            className={`absolute inset-y-0 left-0 bg-[#196582] dark:bg-[#165670] will-change-transform ${
+            className={`absolute inset-y-0 left-0 bg-[#165670] will-change-transform ${
               isDragging ? '' : 'transition-[width] duration-100 ease-out'
             }`}
             style={{
@@ -236,13 +239,14 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           disabled={disabled || clamped >= 1}
           onPointerDown={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             startHold(1);
           }}
           onPointerUp={stopHold}
           onPointerLeave={stopHold}
           onPointerCancel={stopHold}
           aria-label={`Increase ${label}`}
-          className="w-11 h-11 shrink-0 rounded-full border border-neutral-400/70 dark:border-[#3a4552] bg-white dark:bg-[#0a0e13] text-neutral-800 dark:text-white flex items-center justify-center hover:bg-neutral-100 dark:hover:bg-[#171e26] active:scale-95 disabled:opacity-40 transition-transform cursor-pointer touch-manipulation"
+          className="w-11 h-11 shrink-0 rounded-full border border-[#3a4552] bg-[#0a0e13] text-white flex items-center justify-center hover:bg-[#171e26] active:scale-95 disabled:opacity-40 transition-transform cursor-pointer touch-none"
         >
           <Plus className="w-4 h-4 stroke-[2.5]" />
         </button>

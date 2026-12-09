@@ -36,7 +36,6 @@ export function App() {
   const suppressClickRef = useRef(false);
 
   useEffect(() => {
-    document.documentElement.classList.add('dark');
     const handleOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
@@ -162,9 +161,9 @@ export function App() {
     !cpuInfo || cpuInfo.minFrequency == null || cpuInfo.maxFrequency == null;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#303030] text-neutral-100">
+    <div className="fixed inset-0 h-dvh w-full overflow-hidden overscroll-none flex flex-col bg-[#303030] text-neutral-100 select-none touch-none">
       {/* AppBar with 3-dot menu on top-right */}
-      <header className="sticky top-0 z-30 bg-[#212121] text-white shadow-md">
+      <header className="shrink-0 z-30 bg-[#212121] text-white shadow-md">
         <div className="w-full px-5 h-14 flex items-center justify-between">
           <h1 className="text-[20px] font-medium tracking-wide">CPUSpeed</h1>
 
@@ -195,7 +194,7 @@ export function App() {
       </header>
 
       {/* Centered Body */}
-      <main className="flex-1 w-full max-w-md mx-auto px-5 pb-32 flex flex-col items-center justify-center">
+      <main className="flex-1 w-full max-w-md mx-auto px-5 pb-24 flex flex-col items-center justify-center overflow-hidden">
         {loading ? (
           <div className="text-sm text-neutral-300">
             Loading CPU info...
@@ -335,7 +334,7 @@ export function App() {
                 Đang quét các cụm nhân CPU...
               </div>
             ) : (
-              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-64 overflow-y-auto overscroll-contain touch-pan-y pr-1">
                 {cpuInfo?.policies && cpuInfo.policies.length > 0 ? (
                   cpuInfo.policies.map((p) => (
                     <div
