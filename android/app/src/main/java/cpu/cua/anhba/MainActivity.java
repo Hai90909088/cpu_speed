@@ -4,6 +4,8 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
@@ -32,6 +34,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
 
@@ -39,11 +47,20 @@ public class MainActivity extends Activity {
     private static final String CPUFREQ_POLICY_ROOT = "/sys/devices/system/cpu/cpufreq";
     private WebView webView;
     private CPUBridge cpuBridge;
+    private Handler mainHandler;
+    private ExecutorService bridgeExecutor;
+    private ScheduledExecutorService watchdogExecutor;
+    private volatile boolean destroyed = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        mainHandler = new Handler(Looper.getMainLooper());
+        bridgeExecutor = Executors.newSingleThreadExecutor();
+        watchdogExecutor = Executors.newSingleThreadScheduledExecutor();
+        destroyed = false;
 
         webView = new WebView(this);
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -61,7 +78,7 @@ public class MainActivity extends Activity {
         settings.setDisplayZoomControls(false);
 
         cpuBridge = new CPUBridge();
-        new Thread(() -> cpuBridge.warmupSu(), "cpuspeed-su-warmup").start();
+        bridgeExecutor.execute(() -> cpuBridge.warmupSu());
 
         webView.addJavascriptInterface(cpuBridge, "AndroidCPU");
         webView.setWebViewClient(new LocalAssetWebViewClient());
@@ -70,12 +87,19 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        destroyed = true;
         if (cpuBridge != null) {
-            cpuBridge.shutdownSu();
+            cpuBridge.shutdownSuAsync();
+        }
+        if (bridgeExecutor != null) {
+            bridgeExecutor.shutdownNow();
+        }
+        if (watchdogExecutor != null) {
+            watchdogExecutor.shutdownNow();
         }
         if (webView != null) {
-            webView.clearCache(true);
-            webView.clearHistory();
+            webView.stopLoading();
+            webView.removeJavascriptInterface("AndroidCPU");
             webView.destroy();
             webView = null;
         }
@@ -96,7 +120,7 @@ public class MainActivity extends Activity {
                     InputStream is = getAssets().open(assetPath);
                     return new WebResourceResponse(getMimeType(path), "UTF-8", is);
                 } catch (IOException e) {
-                    return null;
+                    return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
                 }
             }
             return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
@@ -220,10 +244,54 @@ public class MainActivity extends Activity {
         private final Map<String, PolicyInfo> cachedPolicies = new ConcurrentHashMap<>();
         private volatile GpuInfo cachedGpu = null;
         private final Object suLock = new Object();
-        private Process suProcess;
+        private volatile Process suProcess;
         private BufferedWriter suWriter;
         private BufferedReader suReader;
         private int suCommandSeq = 0;
+
+        @JavascriptInterface
+        public void callAsync(final String requestId, final String action, final String payloadJson) {
+            if (destroyed || bridgeExecutor == null || bridgeExecutor.isShutdown()) {
+                return;
+            }
+            try {
+                bridgeExecutor.execute(() -> {
+                    String responseJson = "{}";
+                    try {
+                        if ("getCPUInfo".equals(action)) {
+                            responseJson = getCPUInfo();
+                        } else if ("scanCPUCores".equals(action)) {
+                            responseJson = scanCPUCores();
+                        } else if ("setSpeedWithGpu".equals(action)) {
+                            JSONObject p = new JSONObject(payloadJson != null && !payloadJson.isEmpty() ? payloadJson : "{}");
+                            int minFreq = p.optInt("minFreq", 0);
+                            int maxFreq = p.optInt("maxFreq", 0);
+                            int gpuFreq = p.optInt("gpuFreq", -1);
+                            responseJson = setSpeedWithGpu(minFreq, maxFreq, gpuFreq);
+                        }
+                    } catch (Throwable t) {
+                        try {
+                            JSONObject err = new JSONObject();
+                            err.put("success", false);
+                            err.put("message", t.getMessage() != null ? t.getMessage() : "Bridge error");
+                            responseJson = err.toString();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    final String finalResponse = responseJson;
+                    if (!destroyed && mainHandler != null) {
+                        mainHandler.post(() -> {
+                            if (!destroyed && webView != null) {
+                                String js = "window.__onAndroidCpuResult && window.__onAndroidCpuResult("
+                                        + JSONObject.quote(requestId) + "," + JSONObject.quote(finalResponse) + ");";
+                                webView.evaluateJavascript(js, null);
+                            }
+                        });
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
 
         void warmupSu() {
             synchronized (suLock) {
@@ -234,16 +302,42 @@ public class MainActivity extends Activity {
             }
         }
 
-        void shutdownSu() {
-            synchronized (suLock) {
-                if (suWriter != null) {
+        void shutdownSuAsync() {
+            final Process active = suProcess;
+            new Thread(() -> {
+                if (active != null) {
                     try {
-                        suWriter.write("exit\n");
-                        suWriter.flush();
+                        active.destroy();
                     } catch (Exception ignored) {
                     }
                 }
-                closeSuLocked();
+                synchronized (suLock) {
+                    if (suWriter != null) {
+                        try {
+                            suWriter.write("exit\n");
+                            suWriter.flush();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    closeSuLocked();
+                }
+            }, "cpuspeed-su-shutdown").start();
+        }
+
+        private ScheduledFuture<?> scheduleWatchdog(final Process proc, long timeoutMs, final AtomicBoolean timedOut) {
+            if (watchdogExecutor == null || watchdogExecutor.isShutdown() || proc == null) {
+                return null;
+            }
+            try {
+                return watchdogExecutor.schedule(() -> {
+                    timedOut.set(true);
+                    try {
+                        proc.destroy();
+                    } catch (Exception ignored) {
+                    }
+                }, timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (Exception ignored) {
+                return null;
             }
         }
 
@@ -290,20 +384,28 @@ public class MainActivity extends Activity {
             suWriter = new BufferedWriter(new OutputStreamWriter(suProcess.getOutputStream(), "UTF-8"));
             suReader = new BufferedReader(new InputStreamReader(suProcess.getInputStream(), "UTF-8"));
 
-            suWriter.write("echo __CPUSPEED_SU_READY__\n");
-            suWriter.flush();
+            AtomicBoolean timedOut = new AtomicBoolean(false);
+            ScheduledFuture<?> watchdog = scheduleWatchdog(suProcess, 2500L, timedOut);
+            try {
+                suWriter.write("echo __CPUSPEED_SU_READY__\n");
+                suWriter.flush();
 
-            String line;
-            boolean ready = false;
-            while ((line = suReader.readLine()) != null) {
-                if (line.contains("__CPUSPEED_SU_READY__")) {
-                    ready = true;
-                    break;
+                String line;
+                boolean ready = false;
+                while ((line = suReader.readLine()) != null) {
+                    if (line.contains("__CPUSPEED_SU_READY__")) {
+                        ready = true;
+                        break;
+                    }
                 }
-            }
-            if (!ready) {
-                closeSuLocked();
-                throw new IOException("Root shell failed to initialize");
+                if (!ready) {
+                    closeSuLocked();
+                    throw new IOException(timedOut.get() ? "Root shell timed out" : "Root shell failed to initialize");
+                }
+            } finally {
+                if (watchdog != null) {
+                    watchdog.cancel(false);
+                }
             }
         }
 
@@ -311,10 +413,14 @@ public class MainActivity extends Activity {
             synchronized (suLock) {
                 IOException lastError = null;
                 for (int attempt = 0; attempt < 2; attempt++) {
+                    ScheduledFuture<?> watchdog = null;
                     try {
                         ensureSuLocked();
                         int seq = ++suCommandSeq;
                         String marker = "__CPUSPEED_DONE_" + seq + "__:";
+
+                        AtomicBoolean timedOut = new AtomicBoolean(false);
+                        watchdog = scheduleWatchdog(suProcess, 3500L, timedOut);
 
                         suWriter.write(script);
                         if (!script.endsWith("\n")) {
@@ -335,12 +441,16 @@ public class MainActivity extends Activity {
                             out.append(line).append('\n');
                         }
                         if (!done) {
-                            throw new IOException("Persistent su shell terminated unexpectedly");
+                            throw new IOException(timedOut.get() ? "Root command timed out" : "Persistent su shell terminated unexpectedly");
                         }
                         return out.toString();
                     } catch (IOException e) {
                         lastError = e;
                         closeSuLocked();
+                    } finally {
+                        if (watchdog != null) {
+                            watchdog.cancel(false);
+                        }
                     }
                 }
                 throw lastError != null ? lastError : new IOException("Root shell unavailable");
@@ -1065,15 +1175,12 @@ public class MainActivity extends Activity {
                         int targetMax = policy.clampAndSnapMax(maxFreq);
                         int targetMin = policy.clampAndSnapMin(minFreq, targetMax);
                         String base = policy.path;
-                        script.append("  (\n");
-                        script.append("    chmod 644 ").append(base).append("scaling_max_freq ").append(base).append("scaling_min_freq 2>/dev/null\n");
-                        script.append("    echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
-                        script.append("    echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
-                        script.append("    echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
-                        script.append("    echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
-                        script.append("  ) &\n");
+                        script.append("  [ -w ").append(base).append("scaling_max_freq ] || chmod 644 ").append(base).append("scaling_max_freq ").append(base).append("scaling_min_freq 2>/dev/null\n");
+                        script.append("  echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
+                        script.append("  echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
+                        script.append("  echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
+                        script.append("  echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
                     }
-                    script.append("  wait\n");
                     script.append("}\n");
 
                     // Clear/apply MediaTek PPM hard userlimit if present on Dimensity / Helio SoCs
@@ -1109,21 +1216,18 @@ public class MainActivity extends Activity {
                     script.append("  set -- $DIRS; [ -d \"$1\" ] || DIRS=\"/sys/devices/system/cpu/cpu[0-9]*/cpufreq\"\n");
                     script.append("  for d in $DIRS; do\n");
                     script.append("    [ -d \"$d\" ] || continue\n");
-                    script.append("    (\n");
-                    script.append("      cmin=$(cat \"$d/cpuinfo_min_freq\" 2>/dev/null)\n");
-                    script.append("      cmax=$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\n");
-                    script.append("      cav=\"$(cat \"$d/scaling_available_frequencies\" 2>/dev/null) $(cat \"$d/scaling_boost_frequencies\" 2>/dev/null)\"\n");
-                    script.append("      tmax=$(snap_freq \"$REQ_MAX\" \"$cmin\" \"$cmax\" \"$cav\")\n");
-                    script.append("      tmin=$(snap_freq \"$REQ_MIN\" \"$cmin\" \"$tmax\" \"$cav\")\n");
-                    script.append("      [ \"$tmin\" -gt \"$tmax\" ] && tmin=$tmax\n");
-                    script.append("      chmod 644 \"$d/scaling_max_freq\" \"$d/scaling_min_freq\" 2>/dev/null\n");
-                    script.append("      echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
-                    script.append("      echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
-                    script.append("      echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
-                    script.append("      echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
-                    script.append("    ) &\n");
+                    script.append("    cmin=$(cat \"$d/cpuinfo_min_freq\" 2>/dev/null)\n");
+                    script.append("    cmax=$(cat \"$d/cpuinfo_max_freq\" 2>/dev/null)\n");
+                    script.append("    cav=\"$(cat \"$d/scaling_available_frequencies\" 2>/dev/null) $(cat \"$d/scaling_boost_frequencies\" 2>/dev/null)\"\n");
+                    script.append("    tmax=$(snap_freq \"$REQ_MAX\" \"$cmin\" \"$cmax\" \"$cav\")\n");
+                    script.append("    tmin=$(snap_freq \"$REQ_MIN\" \"$cmin\" \"$tmax\" \"$cav\")\n");
+                    script.append("    [ \"$tmin\" -gt \"$tmax\" ] && tmin=$tmax\n");
+                    script.append("    [ -w \"$d/scaling_max_freq\" ] || chmod 644 \"$d/scaling_max_freq\" \"$d/scaling_min_freq\" 2>/dev/null\n");
+                    script.append("    echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
+                    script.append("    echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
+                    script.append("    echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
+                    script.append("    echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
                     script.append("  done\n");
-                    script.append("  wait\n");
                     script.append("}\n");
                 }
 
@@ -1197,11 +1301,15 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                script.append("for i in $(seq 0 63); do\n");
+                script.append("i=0; while [ $i -lt 64 ]; do\n");
                 script.append("  cd=\"/sys/devices/system/cpu/cpu$i/cpufreq\"\n");
-                script.append("  [ -d \"$cd\" ] || continue\n");
-                script.append("  f=$(cat \"$cd/scaling_max_freq\" 2>/dev/null)\n");
-                script.append("  [ -n \"$f\" ] && echo \"CORE:$f\"\n");
+                script.append("  if [ -d \"$cd\" ]; then\n");
+                script.append("    f=$(cat \"$cd/scaling_max_freq\" 2>/dev/null)\n");
+                script.append("    [ -n \"$f\" ] && echo \"CORE:$f\"\n");
+                script.append("  elif [ $i -ge 8 ] && [ ! -d \"/sys/devices/system/cpu/cpu$i\" ]; then\n");
+                script.append("    break\n");
+                script.append("  fi\n");
+                script.append("  i=$((i + 1))\n");
                 script.append("done\n");
                 script.append("echo __CPUSPEED_OK__\n");
 

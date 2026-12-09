@@ -29,10 +29,14 @@ export function App() {
   const maxPctRef = useRef(1);
   const gpuPctRef = useRef(1);
   const applyingRef = useRef(false);
+  const refreshingRef = useRef(false);
+  const cpuInfoRef = useRef<CPUInfoState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const savePointerRef = useRef<{ x: number; y: number } | null>(null);
   const suppressClickRef = useRef(false);
+
+  cpuInfoRef.current = cpuInfo;
 
   const showToast = (text: string) => {
     setToastText(text);
@@ -83,16 +87,22 @@ export function App() {
 
   useEffect(() => {
     const handleVisible = async () => {
-      if (document.visibilityState !== 'visible') return;
-      if (!cpuInfo || cpuInfo.maxFrequency == null || !cpuInfo.gpu?.supported) {
-        const refreshed = await getCPUInfo();
-        setCpuInfo(refreshed);
-        syncSliders(refreshed);
+      if (document.visibilityState !== 'visible' || refreshingRef.current) return;
+      const cur = cpuInfoRef.current;
+      if (!cur || cur.maxFrequency == null || !cur.gpu?.supported) {
+        refreshingRef.current = true;
+        try {
+          const refreshed = await getCPUInfo();
+          setCpuInfo(refreshed);
+          syncSliders(refreshed);
+        } finally {
+          refreshingRef.current = false;
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisible);
     return () => document.removeEventListener('visibilitychange', handleVisible);
-  }, [cpuInfo]);
+  }, []);
 
   const handleScanCores = async () => {
     setMenuOpen(false);

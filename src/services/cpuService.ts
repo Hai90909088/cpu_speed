@@ -28,16 +28,77 @@ interface AndroidCPUBridge {
   scanCPUCores?: () => string;
   setSpeed: (minFreq: number, maxFreq: number) => string;
   setSpeedWithGpu?: (minFreq: number, maxFreq: number, gpuFreq: number) => string;
+  callAsync?: (requestId: string, action: string, payloadJson: string) => void;
 }
 
 declare global {
   interface Window {
     AndroidCPU?: AndroidCPUBridge;
+    __onAndroidCpuResult?: (requestId: string, responseJson: string) => void;
   }
 }
 
 export function isAndroidNative(): boolean {
   return typeof window !== 'undefined' && typeof window.AndroidCPU !== 'undefined';
+}
+
+const pendingNativeRequests = new Map<string, (responseJson: string) => void>();
+let nativeReqCounter = 0;
+
+if (typeof window !== 'undefined') {
+  window.__onAndroidCpuResult = (requestId: string, responseJson: string) => {
+    const resolver = pendingNativeRequests.get(requestId);
+    if (resolver) {
+      pendingNativeRequests.delete(requestId);
+      resolver(responseJson);
+    }
+  };
+}
+
+function invokeNativeAsync(
+  action: 'getCPUInfo' | 'scanCPUCores' | 'setSpeedWithGpu',
+  payload?: Record<string, number>
+): Promise<string> {
+  const bridge = window.AndroidCPU!;
+  if (typeof bridge.callAsync !== 'function') {
+    if (action === 'getCPUInfo') return Promise.resolve(bridge.getCPUInfo());
+    if (action === 'scanCPUCores') {
+      return Promise.resolve(
+        bridge.scanCPUCores ? bridge.scanCPUCores() : bridge.getCPUInfo()
+      );
+    }
+    const minFreq = payload?.minFreq ?? 0;
+    const maxFreq = payload?.maxFreq ?? 0;
+    const gpuFreq = payload?.gpuFreq ?? -1;
+    return Promise.resolve(
+      bridge.setSpeedWithGpu
+        ? bridge.setSpeedWithGpu(minFreq, maxFreq, gpuFreq)
+        : bridge.setSpeed(minFreq, maxFreq)
+    );
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const reqId = `req_${++nativeReqCounter}_${Date.now()}`;
+    const timer = window.setTimeout(() => {
+      if (pendingNativeRequests.has(reqId)) {
+        pendingNativeRequests.delete(reqId);
+        reject(new Error('Native bridge timeout'));
+      }
+    }, 6000);
+
+    pendingNativeRequests.set(reqId, (responseJson: string) => {
+      window.clearTimeout(timer);
+      resolve(responseJson);
+    });
+
+    try {
+      bridge.callAsync!(reqId, action, payload ? JSON.stringify(payload) : '{}');
+    } catch (err) {
+      window.clearTimeout(timer);
+      pendingNativeRequests.delete(reqId);
+      reject(err);
+    }
+  });
 }
 
 function buildSimulatedClusterLines(
@@ -99,9 +160,7 @@ export async function scanCPUCores(): Promise<CPUInfoState> {
 
   if (isAndroidNative()) {
     try {
-      const raw = window.AndroidCPU!.scanCPUCores
-        ? window.AndroidCPU!.scanCPUCores()
-        : window.AndroidCPU!.getCPUInfo();
+      const raw = await invokeNativeAsync('scanCPUCores');
       return parseNativePayload(raw, logicalCores);
     } catch {
       // fall through
@@ -141,7 +200,7 @@ export async function getCPUInfo(): Promise<CPUInfoState> {
 
   if (isAndroidNative()) {
     try {
-      const raw = window.AndroidCPU!.getCPUInfo();
+      const raw = await invokeNativeAsync('getCPUInfo');
       return parseNativePayload(raw, logicalCores);
     } catch {
       // fallback
@@ -232,11 +291,11 @@ export async function setCPUSpeed(
 
   if (isAndroidNative()) {
     try {
-      const bridge = window.AndroidCPU!;
-      const raw =
-        bridge.setSpeedWithGpu != null
-          ? bridge.setSpeedWithGpu(clampedMin, clampedMax, clampedGpu ?? -1)
-          : bridge.setSpeed(clampedMin, clampedMax);
+      const raw = await invokeNativeAsync('setSpeedWithGpu', {
+        minFreq: clampedMin,
+        maxFreq: clampedMax,
+        gpuFreq: clampedGpu ?? -1,
+      });
       const res = JSON.parse(raw) as {
         success: boolean;
         message?: string;
