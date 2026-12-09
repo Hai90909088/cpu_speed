@@ -1,4 +1,4 @@
-package com.yihengquan.cpuspeed;
+package cpu.cua.anhba;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
