@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Save, Check, MoreVertical, Cpu, RefreshCw } from 'lucide-react';
+import { Save, MoreVertical, Cpu, RefreshCw } from 'lucide-react';
 import {
   CPUInfoState,
   calcCurrentPercent,
@@ -19,18 +19,17 @@ export function App() {
   const [maxPercentage, setMaxPercentage] = useState(1);
   const [gpuPercentage, setGpuPercentage] = useState(1);
   const [loading, setLoading] = useState(true);
-  const [applying, setApplying] = useState(false);
-  const [savedFlash, setSavedFlash] = useState(false);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [savedToast, setSavedToast] = useState(false);
 
   const minPctRef = useRef(0);
   const maxPctRef = useRef(1);
   const gpuPctRef = useRef(1);
   const applyingRef = useRef(false);
-  const saveTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const savePointerRef = useRef<{ x: number; y: number } | null>(null);
   const suppressClickRef = useRef(false);
@@ -44,7 +43,7 @@ export function App() {
     document.addEventListener('mousedown', handleOutside);
     return () => {
       document.removeEventListener('mousedown', handleOutside);
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
   }, []);
 
@@ -62,12 +61,6 @@ export function App() {
       gpuPctRef.current = gPct;
       setGpuPercentage(gPct);
     }
-  };
-
-  const triggerSavedFlash = () => {
-    setSavedFlash(true);
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => setSavedFlash(false), 900);
   };
 
   const loadCPUInfo = async () => {
@@ -144,16 +137,16 @@ export function App() {
       ? calcFrequency(cpuInfo.gpu, gpuPctRef.current, 10000)
       : null;
     applyingRef.current = true;
-    setApplying(true);
     try {
       const res = await setCPUSpeed(cpuInfo, targetMin, targetMax, targetGpu);
       setCpuInfo(res.state);
       if (res.success) {
-        triggerSavedFlash();
+        setSavedToast(true);
+        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = window.setTimeout(() => setSavedToast(false), 1200);
       }
     } finally {
       applyingRef.current = false;
-      setApplying(false);
     }
   };
 
@@ -287,18 +280,21 @@ export function App() {
             }
             handleUpdateSpeed();
           }}
-          disabled={isUnavailable || loading || applying}
+          disabled={isUnavailable || loading}
           aria-label="Save CPU speed"
           title="Save CPU speed"
-          className="w-16 h-16 rounded-full bg-[#e91e63] hover:bg-[#d81b60] active:scale-95 text-white shadow-[0_8px_20px_rgba(0,0,0,0.48)] flex items-center justify-center disabled:opacity-45 transition-all cursor-pointer disabled:cursor-not-allowed touch-manipulation select-none"
+          className="w-16 h-16 rounded-full bg-[#e91e63] text-white shadow-[0_8px_20px_rgba(0,0,0,0.48)] flex items-center justify-center disabled:opacity-45 cursor-pointer disabled:cursor-not-allowed touch-manipulation select-none"
         >
-          {savedFlash ? (
-            <Check className="w-7 h-7" />
-          ) : (
-            <Save className="w-7 h-7" />
-          )}
+          <Save className="w-7 h-7" />
         </button>
       </div>
+
+      {/* Small floating saved notification */}
+      {savedToast && (
+        <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-3 py-1 rounded-full bg-black/75 text-neutral-100 text-[12px] leading-tight shadow-md">
+          Đã lưu
+        </div>
+      )}
 
       {/* Auto-detect CPU Cores Modal */}
       {showScanModal && (

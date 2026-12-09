@@ -1129,7 +1129,7 @@ public class MainActivity extends Activity {
 
                 script.append("apply_all\n");
 
-                // Apply GPU clock ceiling if GPU is supported and gpuFreq > 0
+                // Lock both GPU min and max to the exact same frequency if GPU is supported and gpuFreq > 0
                 Integer appliedTargetGpuKHz = null;
                 GpuInfo gpu = cachedGpu;
                 if (gpuFreq > 0 && gpu != null && gpu.minFreqKHz != null && gpu.maxFreqKHz != null) {
@@ -1142,42 +1142,50 @@ public class MainActivity extends Activity {
                         String df = gpu.devfreqPath;
                         if (df != null) {
                             script.append("chmod 644 ").append(df).append("max_freq ").append(df).append("min_freq 2>/dev/null\n");
-                            script.append("gmin=$(cat ").append(df).append("min_freq 2>/dev/null)\n");
-                            script.append("if [ -n \"$gmin\" ] && [ \"$gmin\" -gt ").append(targetGpuHz).append(" ]; then echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null; fi\n");
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("max_freq 2>/dev/null\n");
+                            script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null\n");
+                            script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("max_freq 2>/dev/null\n");
+                            script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null\n");
                         }
                         script.append("chmod 644 ").append(gpu.path).append("max_clock_mhz ").append(gpu.path).append("min_clock_mhz ").append(gpu.path).append("min_pwrlevel ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
                         script.append("if [ -e ").append(gpu.path).append("max_clock_mhz ]; then\n");
-                        script.append("  cm=$(cat ").append(gpu.path).append("min_clock_mhz 2>/dev/null)\n");
-                        script.append("  if [ -n \"$cm\" ] && [ \"$cm\" -gt ").append(targetGpuMHz).append(" ]; then echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null; fi\n");
                         script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
                         script.append("fi\n");
                         int idxAsc = gpu.availableFreqsKHz.indexOf(targetGpuKHz);
                         if (idxAsc >= 0) {
                             int pwrLevel = (gpu.availableFreqsKHz.size() - 1) - idxAsc;
                             script.append("if [ -e ").append(gpu.path).append("min_pwrlevel ]; then\n");
-                            script.append("  mp=$(cat ").append(gpu.path).append("max_pwrlevel 2>/dev/null)\n");
-                            script.append("  if [ -n \"$mp\" ] && [ \"$mp\" -lt ").append(pwrLevel).append(" ]; then echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null; fi\n");
                             script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("min_pwrlevel 2>/dev/null\n");
+                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
+                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("min_pwrlevel 2>/dev/null\n");
+                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
                             script.append("fi\n");
                         }
                     } else if ("devfreq".equals(gpu.type)) {
                         script.append("chmod 644 ").append(gpu.path).append("max_freq ").append(gpu.path).append("min_freq 2>/dev/null\n");
-                        script.append("gmin=$(cat ").append(gpu.path).append("min_freq 2>/dev/null)\n");
-                        script.append("if [ -n \"$gmin\" ] && [ \"$gmin\" -gt ").append(targetGpuHz).append(" ]; then echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("min_freq 2>/dev/null; fi\n");
                         script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("max_freq 2>/dev/null\n");
+                        script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("min_freq 2>/dev/null\n");
+                        script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("max_freq 2>/dev/null\n");
+                        script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("min_freq 2>/dev/null\n");
                     } else if ("exynos_gpu".equals(gpu.type)) {
                         int val = gpu.rawUnitIsMHz ? targetGpuMHz : targetGpuKHz;
                         script.append("chmod 644 ").append(gpu.path).append("gpu_max_clock ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
                         script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_max_clock 2>/dev/null\n");
+                        script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
+                        script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_max_clock 2>/dev/null\n");
+                        script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
                     } else if ("mtk_gpufreqv2".equals(gpu.type)) {
                         Integer oppIdx = gpu.oppIndexByFreqKHz.get(targetGpuKHz);
                         if (oppIdx != null) {
+                            script.append("if [ -e /proc/gpufreqv2/fix_target_opp_index ]; then echo ").append(oppIdx).append(" > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null; fi\n");
                             script.append("if [ -e /sys/kernel/ged/hal/custom_upbound_gpu_freq ]; then echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null; fi\n");
+                            script.append("if [ -e /sys/kernel/ged/hal/custom_boost_gpu_freq ]; then echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_boost_gpu_freq 2>/dev/null; fi\n");
                         }
                     } else if ("mtk_gpufreq".equals(gpu.type)) {
-                        int val = (targetGpuKHz >= gpu.maxFreqKHz) ? 0 : targetGpuKHz;
-                        script.append("if [ -e /proc/gpufreq/gpufreq_opp_freq ]; then echo ").append(val).append(" > /proc/gpufreq/gpufreq_opp_freq 2>/dev/null; fi\n");
+                        script.append("if [ -e /proc/gpufreq/gpufreq_opp_freq ]; then echo ").append(targetGpuKHz).append(" > /proc/gpufreq/gpufreq_opp_freq 2>/dev/null; fi\n");
                     }
                 }
 
