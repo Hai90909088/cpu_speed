@@ -23,7 +23,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showScanModal, setShowScanModal] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [savedToast, setSavedToast] = useState(false);
+  const [toastText, setToastText] = useState<string | null>(null);
 
   const minPctRef = useRef(0);
   const maxPctRef = useRef(1);
@@ -33,6 +33,12 @@ export function App() {
   const menuRef = useRef<HTMLDivElement>(null);
   const savePointerRef = useRef<{ x: number; y: number } | null>(null);
   const suppressClickRef = useRef(false);
+
+  const showToast = (text: string) => {
+    setToastText(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastText(null), 1500);
+  };
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -74,6 +80,19 @@ export function App() {
   useEffect(() => {
     loadCPUInfo();
   }, []);
+
+  useEffect(() => {
+    const handleVisible = async () => {
+      if (document.visibilityState !== 'visible') return;
+      if (!cpuInfo || cpuInfo.maxFrequency == null || !cpuInfo.gpu?.supported) {
+        const refreshed = await getCPUInfo();
+        setCpuInfo(refreshed);
+        syncSliders(refreshed);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisible);
+    return () => document.removeEventListener('visibilitychange', handleVisible);
+  }, [cpuInfo]);
 
   const handleScanCores = async () => {
     setMenuOpen(false);
@@ -141,9 +160,9 @@ export function App() {
       const res = await setCPUSpeed(cpuInfo, targetMin, targetMax, targetGpu);
       setCpuInfo(res.state);
       if (res.success) {
-        setSavedToast(true);
-        if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = window.setTimeout(() => setSavedToast(false), 1200);
+        showToast('Đã lưu');
+      } else {
+        showToast('Chưa có quyền Root');
       }
     } finally {
       applyingRef.current = false;
@@ -289,10 +308,10 @@ export function App() {
         </button>
       </div>
 
-      {/* Small floating saved notification */}
-      {savedToast && (
-        <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-3 py-1 rounded-full bg-black/75 text-neutral-100 text-[12px] leading-tight shadow-md">
-          Đã lưu
+      {/* Small floating notification */}
+      {toastText && (
+        <div className="fixed bottom-32 left-1/2 -translate-x-1/2 z-40 pointer-events-none px-3 py-1 rounded-full bg-black/75 text-neutral-100 text-[12px] leading-tight shadow-md whitespace-nowrap">
+          {toastText}
         </div>
       )}
 
