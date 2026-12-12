@@ -214,6 +214,7 @@ public class MainActivity extends Activity {
         Integer maxFreqKHz;
         Integer currFreqKHz;
         final List<Integer> availableFreqsKHz = new ArrayList<>();
+        final List<Integer> pwrlevelFreqsKHz = new ArrayList<>();
         final Map<Integer, Integer> oppIndexByFreqKHz = new LinkedHashMap<>();
 
         void addAvailableFreqKHz(int f) {
@@ -221,6 +222,28 @@ public class MainActivity extends Activity {
                 availableFreqsKHz.add(f);
                 Collections.sort(availableFreqsKHz);
             }
+        }
+
+        void addPwrlevelFreqKHz(int f) {
+            if (f > 0 && !pwrlevelFreqsKHz.contains(f)) {
+                pwrlevelFreqsKHz.add(f);
+                Collections.sort(pwrlevelFreqsKHz);
+            }
+        }
+
+        int findKgslPwrLevel(int targetKHz) {
+            List<Integer> list = !pwrlevelFreqsKHz.isEmpty() ? pwrlevelFreqsKHz : availableFreqsKHz;
+            if (list.isEmpty()) return -1;
+            int bestIdx = 0;
+            int bestDist = Math.abs(targetKHz - list.get(0));
+            for (int i = 1; i < list.size(); i++) {
+                int d = Math.abs(targetKHz - list.get(i));
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestIdx = i;
+                }
+            }
+            return (list.size() - 1) - bestIdx;
         }
 
         int clampAndSnap(int targetKHz) {
@@ -886,12 +909,17 @@ public class MainActivity extends Activity {
                 if (dfDir.exists() && dfDir.isDirectory()) {
                     gpu.devfreqPath = dfDir.getAbsolutePath() + "/";
                 }
-                TreeSet<Integer> avail = new TreeSet<>();
-                readNormalizedFreqListDirect(gpu.path + "gpu_available_frequencies", avail);
-                if (gpu.devfreqPath != null) {
-                    readNormalizedFreqListDirect(gpu.devfreqPath + "available_frequencies", avail);
+                TreeSet<Integer> kgslAvail = new TreeSet<>();
+                readNormalizedFreqListDirect(gpu.path + "gpu_available_frequencies", kgslAvail);
+                for (Integer f : kgslAvail) {
+                    gpu.addPwrlevelFreqKHz(f);
+                    gpu.addAvailableFreqKHz(f);
                 }
-                for (Integer f : avail) gpu.addAvailableFreqKHz(f);
+                if (gpu.devfreqPath != null) {
+                    TreeSet<Integer> dfAvail = new TreeSet<>();
+                    readNormalizedFreqListDirect(gpu.devfreqPath + "available_frequencies", dfAvail);
+                    for (Integer f : dfAvail) gpu.addAvailableFreqKHz(f);
+                }
 
                 Integer maxF = gpu.devfreqPath != null ? readNormalizedFreqDirect(gpu.devfreqPath + "max_freq") : null;
                 Integer hwMax = readNormalizedFreqDirect(gpu.path + "max_gpuclk");
@@ -968,7 +996,8 @@ public class MainActivity extends Activity {
                     "if [ -d /sys/class/kgsl/kgsl-3d0 ]; then " +
                     "  echo \"TYPE:kgsl\"; echo \"PATH:/sys/class/kgsl/kgsl-3d0/\"; " +
                     "  [ -d /sys/class/kgsl/kgsl-3d0/devfreq ] && echo \"DF:/sys/class/kgsl/kgsl-3d0/devfreq/\"; " +
-                    "  echo \"AVAIL:$(cat /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies 2>/dev/null) $(cat /sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies 2>/dev/null)\"; " +
+                    "  echo \"KGSL_AVAIL:$(cat /sys/class/kgsl/kgsl-3d0/gpu_available_frequencies 2>/dev/null)\"; " +
+                    "  echo \"AVAIL:$(cat /sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies 2>/dev/null)\"; " +
                     "  echo \"MAX:$(cat /sys/class/kgsl/kgsl-3d0/max_gpuclk 2>/dev/null)\"; " +
                     "  echo \"CUR:$(cat /sys/class/kgsl/kgsl-3d0/devfreq/max_freq 2>/dev/null)\"; " +
                     "elif [ -e /proc/gpufreqv2/gpu_working_opp_table ]; then " +
@@ -1020,6 +1049,15 @@ public class MainActivity extends Activity {
                     gpu.path = line.substring(5).trim();
                 } else if (line.startsWith("DF:")) {
                     gpu.devfreqPath = line.substring(3).trim();
+                } else if (line.startsWith("KGSL_AVAIL:")) {
+                    for (String tok : line.substring(11).trim().split("\\s+")) {
+                        Long raw = parseLongSafe(tok);
+                        Integer khz = raw != null ? normalizeToKHz(raw) : null;
+                        if (khz != null && khz > 0) {
+                            gpu.addPwrlevelFreqKHz(khz);
+                            gpu.addAvailableFreqKHz(khz);
+                        }
+                    }
                 } else if (line.startsWith("AVAIL:")) {
                     for (String tok : line.substring(6).trim().split("\\s+")) {
                         Long raw = parseLongSafe(tok);
@@ -1299,12 +1337,23 @@ public class MainActivity extends Activity {
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null\n");
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("max_freq 2>/dev/null\n");
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null\n");
-                        } else {
-                            script.append("if [ -e ").append(gpu.path).append("max_clock_mhz ]; then\n");
-                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
-                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
-                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
-                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
+                        }
+                        script.append("if [ -e ").append(gpu.path).append("max_clock_mhz ]; then\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
+                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
+                        script.append("fi\n");
+                        int pwrLevel = gpu.findKgslPwrLevel(targetGpuKHz);
+                        if (pwrLevel >= 0) {
+                            script.append("if [ -e ").append(gpu.path).append("min_pwrlevel ]; then\n");
+                            script.append("  npl=$(cat ").append(gpu.path).append("num_pwrlevels 2>/dev/null)\n");
+                            script.append("  if [ -z \"$npl\" ] || [ ").append(pwrLevel).append(" -lt \"$npl\" ] 2>/dev/null; then\n");
+                            script.append("    echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
+                            script.append("    echo ").append(pwrLevel).append(" > ").append(gpu.path).append("min_pwrlevel 2>/dev/null\n");
+                            script.append("    echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
+                            script.append("    echo ").append(pwrLevel).append(" > ").append(gpu.path).append("min_pwrlevel 2>/dev/null\n");
+                            script.append("  fi\n");
                             script.append("fi\n");
                         }
                     } else if ("devfreq".equals(gpu.type)) {
@@ -1320,12 +1369,15 @@ public class MainActivity extends Activity {
                         script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
                     } else if ("mtk_gpufreqv2".equals(gpu.type)) {
                         Integer oppIdx = gpu.oppIndexByFreqKHz.get(targetGpuKHz);
+                        if (oppIdx != null && oppIdx >= 0) {
+                            script.append("if [ -e /proc/gpufreqv2/fix_target_opp_index ]; then echo ").append(oppIdx).append(" > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null; fi\n");
+                        }
                         script.append("if [ -e /sys/kernel/ged/hal/custom_upbound_gpu_freq ]; then\n");
                         script.append("  cur_ged=$(cat /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null)\n");
                         script.append("  if [ -n \"$cur_ged\" ] && [ \"$cur_ged\" -ge 10000 ] 2>/dev/null; then\n");
                         script.append("    echo ").append(targetGpuKHz).append(" > /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null\n");
                         script.append("    echo ").append(targetGpuKHz).append(" > /sys/kernel/ged/hal/custom_boost_gpu_freq 2>/dev/null\n");
-                        if (oppIdx != null) {
+                        if (oppIdx != null && oppIdx >= 0) {
                             script.append("  else\n");
                             script.append("    echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null\n");
                             script.append("    echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_boost_gpu_freq 2>/dev/null\n");
