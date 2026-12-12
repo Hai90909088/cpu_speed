@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -148,6 +147,8 @@ public class MainActivity extends Activity {
 
     private static class PolicyInfo {
         final String path;
+        Integer hwMinFreq;
+        Integer hwMaxFreq;
         Integer minFreq;
         Integer maxFreq;
         final List<Integer> availableFreqs = new ArrayList<>();
@@ -248,7 +249,7 @@ public class MainActivity extends Activity {
 
     public class CPUBridge {
 
-        private final Map<String, PolicyInfo> cachedPolicies = new ConcurrentHashMap<>();
+        private final Map<String, PolicyInfo> cachedPolicies = Collections.synchronizedMap(new LinkedHashMap<>());
         private volatile GpuInfo cachedGpu = null;
         private volatile String preloadedCpuInfoJson = null;
         private final Object suLock = new Object();
@@ -573,6 +574,8 @@ public class MainActivity extends Activity {
 
                     Integer minFreq = readFreqDirect(path + "cpuinfo_min_freq");
                     Integer maxFreq = readFreqDirect(path + "cpuinfo_max_freq");
+                    policy.hwMinFreq = minFreq;
+                    policy.hwMaxFreq = maxFreq;
                     Integer currMin = readFreqDirect(path + "scaling_min_freq");
                     Integer currMax = readFreqDirect(path + "scaling_max_freq");
 
@@ -660,6 +663,7 @@ public class MainActivity extends Activity {
                                 Integer v = parseIntSafe(line.substring(4));
                                 if (v != null && v > 0) {
                                     if (current != null) {
+                                        current.hwMinFreq = (current.hwMinFreq == null) ? v : Math.min(current.hwMinFreq, v);
                                         current.minFreq = (current.minFreq == null) ? v : Math.min(current.minFreq, v);
                                         current.addAvailableFreq(v);
                                     }
@@ -670,6 +674,7 @@ public class MainActivity extends Activity {
                                 Integer v = parseIntSafe(line.substring(4));
                                 if (v != null && v > 0) {
                                     if (current != null) {
+                                        current.hwMaxFreq = (current.hwMaxFreq == null) ? v : Math.max(current.hwMaxFreq, v);
                                         current.maxFreq = (current.maxFreq == null) ? v : Math.max(current.maxFreq, v);
                                         current.addAvailableFreq(v);
                                     }
@@ -1188,15 +1193,29 @@ public class MainActivity extends Activity {
                     getCPUInfo();
                 }
 
+                List<PolicyInfo> orderedPolicies;
+                synchronized (cachedPolicies) {
+                    orderedPolicies = new ArrayList<>(cachedPolicies.values());
+                }
+                Collections.sort(orderedPolicies, (a, b) -> {
+                    String nameA = new File(a.path).getName();
+                    String nameB = new File(b.path).getName();
+                    if (nameA.equals("cpufreq")) nameA = new File(a.path).getParentFile().getName();
+                    if (nameB.equals("cpufreq")) nameB = new File(b.path).getParentFile().getName();
+                    int idxA = extractTrailingInt(nameA);
+                    int idxB = extractTrailingInt(nameB);
+                    if (idxA != idxB) return Integer.compare(idxA, idxB);
+                    return a.path.compareTo(b.path);
+                });
+
                 StringBuilder script = new StringBuilder();
 
-                if (!cachedPolicies.isEmpty()) {
+                if (!orderedPolicies.isEmpty()) {
                     script.append("apply_all() {\n");
-                    for (PolicyInfo policy : cachedPolicies.values()) {
+                    for (PolicyInfo policy : orderedPolicies) {
                         int targetMax = policy.clampAndSnapMax(maxFreq);
                         int targetMin = policy.clampAndSnapMin(minFreq, targetMax);
                         String base = policy.path;
-                        script.append("  [ -w ").append(base).append("scaling_max_freq ] || chmod 644 ").append(base).append("scaling_max_freq ").append(base).append("scaling_min_freq 2>/dev/null\n");
                         script.append("  echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
                         script.append("  echo ").append(targetMin).append(" > ").append(base).append("scaling_min_freq 2>/dev/null\n");
                         script.append("  echo ").append(targetMax).append(" > ").append(base).append("scaling_max_freq 2>/dev/null\n");
@@ -1204,12 +1223,15 @@ public class MainActivity extends Activity {
                     }
                     script.append("}\n");
 
-                    // Clear/apply MediaTek PPM hard userlimit if present on Dimensity / Helio SoCs
+                    // Apply MediaTek PPM hard userlimit using strictly sorted cluster indices & hardware bounds
                     script.append("if [ -e /proc/ppm/policy/hard_userlimit_max_cpu_freq ]; then\n");
                     int clusterIdx = 0;
-                    for (PolicyInfo policy : cachedPolicies.values()) {
+                    for (PolicyInfo policy : orderedPolicies) {
                         int targetMax = policy.clampAndSnapMax(maxFreq);
                         int targetMin = policy.clampAndSnapMin(minFreq, targetMax);
+                        if (policy.hwMaxFreq != null && targetMax > policy.hwMaxFreq) targetMax = policy.hwMaxFreq;
+                        if (policy.hwMinFreq != null && targetMin < policy.hwMinFreq) targetMin = policy.hwMinFreq;
+                        if (targetMin > targetMax) targetMin = targetMax;
                         script.append("  echo \"").append(clusterIdx).append(" ").append(targetMax).append("\" > /proc/ppm/policy/hard_userlimit_max_cpu_freq 2>/dev/null\n");
                         script.append("  echo \"").append(clusterIdx).append(" ").append(targetMin).append("\" > /proc/ppm/policy/hard_userlimit_min_cpu_freq 2>/dev/null\n");
                         clusterIdx++;
@@ -1243,7 +1265,6 @@ public class MainActivity extends Activity {
                     script.append("    tmax=$(snap_freq \"$REQ_MAX\" \"$cmin\" \"$cmax\" \"$cav\")\n");
                     script.append("    tmin=$(snap_freq \"$REQ_MIN\" \"$cmin\" \"$tmax\" \"$cav\")\n");
                     script.append("    [ \"$tmin\" -gt \"$tmax\" ] && tmin=$tmax\n");
-                    script.append("    [ -w \"$d/scaling_max_freq\" ] || chmod 644 \"$d/scaling_max_freq\" \"$d/scaling_min_freq\" 2>/dev/null\n");
                     script.append("    echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
                     script.append("    echo \"$tmin\" > \"$d/scaling_min_freq\" 2>/dev/null\n");
                     script.append("    echo \"$tmax\" > \"$d/scaling_max_freq\" 2>/dev/null\n");
@@ -1262,7 +1283,7 @@ public class MainActivity extends Activity {
 
                 script.append("apply_all\n");
 
-                // Lock both GPU min and max to the exact same frequency if GPU is supported and gpuFreq > 0
+                // Lock both GPU min and max to the selected frequency via thermal-safe interfaces
                 Integer appliedTargetGpuKHz = null;
                 GpuInfo gpu = cachedGpu;
                 if (gpuFreq > 0 && gpu != null && gpu.minFreqKHz != null && gpu.maxFreqKHz != null) {
@@ -1274,49 +1295,43 @@ public class MainActivity extends Activity {
                     if ("kgsl".equals(gpu.type)) {
                         String df = gpu.devfreqPath;
                         if (df != null) {
-                            script.append("chmod 644 ").append(df).append("max_freq ").append(df).append("min_freq 2>/dev/null\n");
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("max_freq 2>/dev/null\n");
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null\n");
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("max_freq 2>/dev/null\n");
                             script.append("echo ").append(targetGpuHz).append(" > ").append(df).append("min_freq 2>/dev/null\n");
-                        }
-                        script.append("chmod 644 ").append(gpu.path).append("max_clock_mhz ").append(gpu.path).append("min_clock_mhz ").append(gpu.path).append("min_pwrlevel ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
-                        script.append("if [ -e ").append(gpu.path).append("max_clock_mhz ]; then\n");
-                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
-                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
-                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
-                        script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
-                        script.append("fi\n");
-                        int idxAsc = gpu.availableFreqsKHz.indexOf(targetGpuKHz);
-                        if (idxAsc >= 0) {
-                            int pwrLevel = (gpu.availableFreqsKHz.size() - 1) - idxAsc;
-                            script.append("if [ -e ").append(gpu.path).append("min_pwrlevel ]; then\n");
-                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("min_pwrlevel 2>/dev/null\n");
-                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
-                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("min_pwrlevel 2>/dev/null\n");
-                            script.append("  echo ").append(pwrLevel).append(" > ").append(gpu.path).append("max_pwrlevel 2>/dev/null\n");
+                        } else {
+                            script.append("if [ -e ").append(gpu.path).append("max_clock_mhz ]; then\n");
+                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
+                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
+                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("max_clock_mhz 2>/dev/null\n");
+                            script.append("  echo ").append(targetGpuMHz).append(" > ").append(gpu.path).append("min_clock_mhz 2>/dev/null\n");
                             script.append("fi\n");
                         }
                     } else if ("devfreq".equals(gpu.type)) {
-                        script.append("chmod 644 ").append(gpu.path).append("max_freq ").append(gpu.path).append("min_freq 2>/dev/null\n");
                         script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("max_freq 2>/dev/null\n");
                         script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("min_freq 2>/dev/null\n");
                         script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("max_freq 2>/dev/null\n");
                         script.append("echo ").append(targetGpuHz).append(" > ").append(gpu.path).append("min_freq 2>/dev/null\n");
                     } else if ("exynos_gpu".equals(gpu.type)) {
                         int val = gpu.rawUnitIsMHz ? targetGpuMHz : targetGpuKHz;
-                        script.append("chmod 644 ").append(gpu.path).append("gpu_max_clock ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
                         script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_max_clock 2>/dev/null\n");
                         script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
                         script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_max_clock 2>/dev/null\n");
                         script.append("echo ").append(val).append(" > ").append(gpu.path).append("gpu_min_clock 2>/dev/null\n");
                     } else if ("mtk_gpufreqv2".equals(gpu.type)) {
                         Integer oppIdx = gpu.oppIndexByFreqKHz.get(targetGpuKHz);
+                        script.append("if [ -e /sys/kernel/ged/hal/custom_upbound_gpu_freq ]; then\n");
+                        script.append("  cur_ged=$(cat /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null)\n");
+                        script.append("  if [ -n \"$cur_ged\" ] && [ \"$cur_ged\" -ge 10000 ] 2>/dev/null; then\n");
+                        script.append("    echo ").append(targetGpuKHz).append(" > /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null\n");
+                        script.append("    echo ").append(targetGpuKHz).append(" > /sys/kernel/ged/hal/custom_boost_gpu_freq 2>/dev/null\n");
                         if (oppIdx != null) {
-                            script.append("if [ -e /proc/gpufreqv2/fix_target_opp_index ]; then echo ").append(oppIdx).append(" > /proc/gpufreqv2/fix_target_opp_index 2>/dev/null; fi\n");
-                            script.append("if [ -e /sys/kernel/ged/hal/custom_upbound_gpu_freq ]; then echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null; fi\n");
-                            script.append("if [ -e /sys/kernel/ged/hal/custom_boost_gpu_freq ]; then echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_boost_gpu_freq 2>/dev/null; fi\n");
+                            script.append("  else\n");
+                            script.append("    echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_upbound_gpu_freq 2>/dev/null\n");
+                            script.append("    echo ").append(oppIdx).append(" > /sys/kernel/ged/hal/custom_boost_gpu_freq 2>/dev/null\n");
                         }
+                        script.append("  fi\n");
+                        script.append("fi\n");
                     } else if ("mtk_gpufreq".equals(gpu.type)) {
                         script.append("if [ -e /proc/gpufreq/gpufreq_opp_freq ]; then echo ").append(targetGpuKHz).append(" > /proc/gpufreq/gpufreq_opp_freq 2>/dev/null; fi\n");
                     }
