@@ -16,7 +16,7 @@ interface SliderRowProps {
 
 const THUMB_WIDTH = 34;
 
-export const SliderRow: React.FC<SliderRowProps> = ({
+export const SliderRow: React.FC<SliderRowProps> = React.memo(({
   label,
   percentage,
   frequency,
@@ -28,20 +28,37 @@ export const SliderRow: React.FC<SliderRowProps> = ({
   onChange,
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+
   const [trackWidth, setTrackWidth] = useState(0);
+  const trackWidthRef = useRef(0);
+  const draggingRef = useRef(false);
+  const dragBoundsRef = useRef<{ left: number; width: number } | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingRatioRef = useRef<number | null>(null);
+
   const holdTimerRef = useRef<number | null>(null);
   const holdIntervalRef = useRef<number | null>(null);
   const latestPctRef = useRef(percentage);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const clamped = Math.min(1, Math.max(0, percentage));
-  latestPctRef.current = clamped;
-  const pct = clamped * 100;
+  if (!draggingRef.current) {
+    latestPctRef.current = clamped;
+  }
+  const visualRatio = draggingRef.current ? latestPctRef.current : clamped;
+  const pct = visualRatio * 100;
 
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
-    const updateWidth = () => setTrackWidth(el.clientWidth);
+    const updateWidth = () => {
+      const w = el.clientWidth;
+      trackWidthRef.current = w;
+      setTrackWidth(w);
+    };
     updateWidth();
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -64,9 +81,16 @@ export const SliderRow: React.FC<SliderRowProps> = ({
     }
   };
 
-  useEffect(() => stopHold, []);
+  useEffect(() => {
+    return () => {
+      stopHold();
+      if (rafIdRef.current != null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, []);
 
-  // Exact percentage step corresponding to next/prev hardware frequency or ~50,000 KHz
   const getStepAmount = () => {
     if (minFreq != null && maxFreq != null && maxFreq > minFreq) {
       return Math.min(0.1, Math.max(0.01, 50000 / (maxFreq - minFreq)));
@@ -91,12 +115,12 @@ export const SliderRow: React.FC<SliderRowProps> = ({
         Math.max(0, idx + direction)
       );
       const nextFreq = availableFrequencies[nextIdx];
-      onChange(Math.min(1, Math.max(0, (nextFreq - minFreq) / (maxFreq - minFreq))));
+      onChangeRef.current(Math.min(1, Math.max(0, (nextFreq - minFreq) / (maxFreq - minFreq))));
       return;
     }
     const step = getStepAmount();
     const next = Math.min(1, Math.max(0, latestPctRef.current + direction * step));
-    onChange(next);
+    onChangeRef.current(next);
   };
 
   const startHold = (direction: -1 | 1) => {
@@ -110,42 +134,106 @@ export const SliderRow: React.FC<SliderRowProps> = ({
     }, 320);
   };
 
-  const updateFromClientX = (clientX: number) => {
-    if (disabled || !trackRef.current) return;
-    const rect = trackRef.current.getBoundingClientRect();
-    const usable = Math.max(1, rect.width - THUMB_WIDTH);
-    const ratio = (clientX - rect.left - THUMB_WIDTH / 2) / usable;
-    onChange(Math.min(1, Math.max(0, ratio)));
+  const computeRatio = (clientX: number, left: number, width: number) => {
+    const usable = Math.max(1, width - THUMB_WIDTH);
+    const ratio = (clientX - left - THUMB_WIDTH / 2) / usable;
+    return Math.min(1, Math.max(0, ratio));
+  };
+
+  const applyVisualDirect = (ratio: number, width: number) => {
+    const usable = Math.max(0, width - THUMB_WIDTH);
+    const thumbX = ratio * usable;
+    const fillScale = width > 0 ? Math.min(1, (thumbX + THUMB_WIDTH * 0.7) / width) : ratio;
+    if (thumbRef.current) {
+      thumbRef.current.style.transform = `translate3d(${thumbX}px, 0, 0)`;
+    }
+    if (fillRef.current) {
+      fillRef.current.style.transform = `scaleX(${fillScale})`;
+    }
+  };
+
+  const flushPendingChange = () => {
+    if (rafIdRef.current != null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    if (pendingRatioRef.current != null) {
+      const ratio = pendingRatioRef.current;
+      pendingRatioRef.current = null;
+      onChangeRef.current(ratio);
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (disabled || !trackRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setIsDragging(true);
-    updateFromClientX(e.clientX);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if unsupported
+    }
+
+    const rect = trackRef.current.getBoundingClientRect();
+    trackWidthRef.current = rect.width;
+    dragBoundsRef.current = { left: rect.left, width: rect.width };
+    draggingRef.current = true;
+
+    const ratio = computeRatio(e.clientX, rect.left, rect.width);
+    latestPctRef.current = ratio;
+    pendingRatioRef.current = null;
+    if (rafIdRef.current != null) {
+      cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    applyVisualDirect(ratio, rect.width);
+    onChangeRef.current(ratio);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled || !isDragging) return;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.preventDefault();
-      e.stopPropagation();
-      updateFromClientX(e.clientX);
+    if (disabled || !draggingRef.current || !dragBoundsRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const { left, width } = dragBoundsRef.current;
+    const ratio = computeRatio(e.clientX, left, width);
+    latestPctRef.current = ratio;
+    applyVisualDirect(ratio, width);
+
+    pendingRatioRef.current = ratio;
+    if (rafIdRef.current == null) {
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        if (pendingRatioRef.current != null) {
+          const next = pendingRatioRef.current;
+          pendingRatioRef.current = null;
+          onChangeRef.current(next);
+        }
+      });
     }
   };
 
   const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
     }
-    setIsDragging(false);
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    dragBoundsRef.current = null;
+    flushPendingChange();
   };
 
-  const usableTrack = Math.max(0, trackWidth - THUMB_WIDTH);
-  const thumbX = clamped * usableTrack;
-  const fillWidth = thumbX + THUMB_WIDTH * 0.7;
+  const effectiveWidth = trackWidth > 0 ? trackWidth : trackWidthRef.current;
+  const usableTrack = Math.max(0, effectiveWidth - THUMB_WIDTH);
+  const thumbX = visualRatio * usableTrack;
+  const fillScale =
+    effectiveWidth > 0
+      ? Math.min(1, (thumbX + THUMB_WIDTH * 0.7) / effectiveWidth)
+      : visualRatio;
 
   return (
     <div className="w-full space-y-2 select-none touch-none">
@@ -167,7 +255,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
         {/* Minus Button (supports tap + press-and-hold) */}
         <button
           type="button"
-          disabled={disabled || clamped <= 0}
+          disabled={disabled || visualRatio <= 0}
           onPointerDown={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -182,7 +270,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           <Minus className="w-4 h-4 stroke-[2.5]" />
         </button>
 
-        {/* Track + GPU-accelerated Fill & Thumb */}
+        {/* Track + GPU-composited Fill & Thumb */}
         <div
           ref={trackRef}
           role="slider"
@@ -195,6 +283,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd}
           onPointerCancel={handlePointerEnd}
+          onContextMenu={(e) => e.preventDefault()}
           onKeyDown={(e) => {
             if (disabled) return;
             if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
@@ -207,24 +296,22 @@ export const SliderRow: React.FC<SliderRowProps> = ({
           }}
           className="relative flex-1 h-11 rounded-xl border border-[#3c4856] bg-[#141a22] overflow-hidden touch-none select-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#29b6f6]/50"
         >
-          {/* Filled cyan-blue track */}
+          {/* GPU-composited cyan-blue fill */}
           <div
-            className="absolute inset-y-0 left-0 bg-[#165670]"
+            ref={fillRef}
+            className="absolute inset-0 bg-[#165670] origin-left will-change-transform"
             style={{
-              width: trackWidth > 0 ? `${Math.min(trackWidth, fillWidth)}px` : `${pct}%`,
+              transform: `scaleX(${fillScale})`,
             }}
           />
 
           {/* Bright sky-blue rounded block thumb */}
           <div
-            className="absolute top-0 bottom-0 rounded-[10px] bg-[#29b6f6] shadow-md"
+            ref={thumbRef}
+            className="absolute top-0 bottom-0 left-0 rounded-[10px] bg-[#29b6f6] will-change-transform"
             style={{
               width: `${THUMB_WIDTH}px`,
-              transform:
-                trackWidth > 0
-                  ? `translate3d(${thumbX}px, 0, 0)`
-                  : `translate3d(0, 0, 0)`,
-              left: trackWidth > 0 ? 0 : `calc(${pct}% - ${clamped * THUMB_WIDTH}px)`,
+              transform: `translate3d(${thumbX}px, 0, 0)`,
             }}
           />
         </div>
@@ -232,7 +319,7 @@ export const SliderRow: React.FC<SliderRowProps> = ({
         {/* Plus Button (supports tap + press-and-hold) */}
         <button
           type="button"
-          disabled={disabled || clamped >= 1}
+          disabled={disabled || visualRatio >= 1}
           onPointerDown={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -249,4 +336,6 @@ export const SliderRow: React.FC<SliderRowProps> = ({
       </div>
     </div>
   );
-};
+});
+
+SliderRow.displayName = 'SliderRow';

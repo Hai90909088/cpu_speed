@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Save, MoreVertical, Cpu, RefreshCw } from 'lucide-react';
 import {
   CPUInfoState,
@@ -138,7 +138,7 @@ export function App() {
     : null;
 
   // Coupled sliders: pushing Min above Max drags Max up; pulling Max below Min drags Min down
-  const handleChangeMinSlider = (nextPct: number) => {
+  const handleChangeMinSlider = useCallback((nextPct: number) => {
     if (!Number.isFinite(nextPct)) return;
     const clamped = Math.min(1, Math.max(0, nextPct));
     minPctRef.current = clamped;
@@ -147,9 +147,9 @@ export function App() {
       maxPctRef.current = clamped;
       setMaxPercentage(clamped);
     }
-  };
+  }, []);
 
-  const handleChangeMaxSlider = (nextPct: number) => {
+  const handleChangeMaxSlider = useCallback((nextPct: number) => {
     if (!Number.isFinite(nextPct)) return;
     const clamped = Math.min(1, Math.max(0, nextPct));
     maxPctRef.current = clamped;
@@ -158,14 +158,14 @@ export function App() {
       minPctRef.current = clamped;
       setMinPercentage(clamped);
     }
-  };
+  }, []);
 
-  const handleChangeGpuSlider = (nextPct: number) => {
+  const handleChangeGpuSlider = useCallback((nextPct: number) => {
     if (!Number.isFinite(nextPct)) return;
     const clamped = Math.min(1, Math.max(0, nextPct));
     gpuPctRef.current = clamped;
     setGpuPercentage(clamped);
-  };
+  }, []);
 
   const handleUpdateSpeed = async () => {
     if (applyingRef.current || !cpuInfo) {
