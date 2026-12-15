@@ -1,8 +1,4 @@
-# Keep MainActivity and WebView JavascriptInterface bridge under R8
--keep public class cpu.cua.anhba.MainActivity
--keepclassmembers class cpu.cua.anhba.MainActivity$CPUBridge {
-    @android.webkit.JavascriptInterface <methods>;
+# Keep native MainActivity entry point under R8
+-keep public class cpu.cua.anhba.MainActivity {
+    public *;
 }
--keepattributes JavascriptInterface
--keepattributes *Annotation*
--dontwarn android.webkit.**
